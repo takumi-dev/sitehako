@@ -58,6 +58,7 @@ pub(super) struct Audit {
     http: u64,
     unchecked: u64,
     examples: Vec<String>,
+    image_aliases: HashSet<(PathBuf, PathBuf)>,
 }
 impl Audit {
     fn example(&mut self, path: &Path) {
@@ -105,6 +106,42 @@ impl Audit {
             }
         }
     }
+    // SiteOne 2.5.1 gives an empty query a filename suffix for absolute
+    // URLs, but omits it on relative image references. Preserve both spellings
+    // only when a missing img points at a known sibling in the new export.
+    fn image_alias(&mut self, path: &Path, files: &HashSet<PathBuf>) {
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        if !super::image_extension(&ext.to_ascii_lowercase()) {
+            return;
+        }
+        let stem = path.file_stem().unwrap().to_string_lossy();
+        let other = match stem.strip_suffix(".d41d8cd98f") {
+            Some(base) => format!("{base}.{ext}"),
+            None => format!("{stem}.d41d8cd98f.{ext}"),
+        };
+        if let Some(source) = files.get(&path.with_file_name(other)) {
+            self.image_aliases.insert((source.clone(), path.to_owned()));
+        }
+    }
+
+    pub fn restore_images(&self, site: &Path) -> bool {
+        let mut changed = false;
+        for (src, dest) in &self.image_aliases {
+            let path = site.join(src);
+            if let Ok(meta) = metadata(&path) {
+                if meta.is_file() && meta.len() > 0 {
+                    changed |= fs::File::open(path)
+                        .and_then(|file| super::copy_exclusive(file, &site.join(dest), meta.len()))
+                        .is_ok();
+                }
+            }
+        }
+        changed
+    }
+
     fn references(
         &mut self,
         doc: &Document,
@@ -168,6 +205,13 @@ impl Audit {
                 let found = files.contains(path)
                     || files.contains(&path.join("index.html"))
                     || files.contains(&path.join("index.htm"));
+                if !found
+                    && node.is("img")
+                    && target.query().is_none_or(str::is_empty)
+                    && (migration || !v.starts_with('/'))
+                {
+                    self.image_alias(path, files);
+                }
                 if !found || (!migration && v.starts_with('/')) {
                     self.missing += 1;
                     self.example(relative);

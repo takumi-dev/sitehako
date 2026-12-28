@@ -61,12 +61,13 @@ try {
       ['running', '0', '0', '0', '0', '17', 'false', 'fetch', '25', '3'],
       ['running', '2', '30', '200', '20', '25', 'false', 'write', '25', '3'],
     ]
+    window.advanceSample = () => samples.shift()
     window.__TAURI__ = {
       core: {
         invoke: async (_, { action, args }) => {
           if (action === 'start') window.starts.push(args)
           window.actions.push(action)
-          if (action === 'poll' && samples.length) return samples.shift()
+          if (action === 'poll' && samples.length) return [...samples[0]]
           return {
             config: ['Downloads/SiteHako', 'true'],
             start: ['test' + window.starts.length],
@@ -88,10 +89,12 @@ try {
   await page.getByRole('spinbutton').fill('3')
   await page.locator('.options select').selectOption('1')
   await btn('保存を開始').click()
-  await page.getByText(/処理済み 2 \/ 3 件/).waitFor()
-  await page.getByText(/処理済み 4 \/ 12 件/).waitFor()
-  await page.getByText(/処理済み 17 \/ 25 件/).waitFor()
-  await page.getByText(/書き出したファイル 30/).waitFor()
+  // Hold each sample until the DOM actually shows it. A slow CI runner
+  // can otherwise miss a transient frame between Playwright retries.
+  for (const label of ['処理済み 2 / 3 件', '処理済み 4 / 12 件', '処理済み 17 / 25 件', '書き出したファイル 30']) {
+    await page.locator('.live p').filter({ hasText: label }).waitFor()
+    await page.evaluate(() => window.advanceSample())
+  }
   await page.getByRole('heading', { name: '一部を保存しました' }).waitFor()
   assert.equal(await btn('内容を検査').count(), 0)
   await page.getByText('画像 70', { exact: true }).waitFor()

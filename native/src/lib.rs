@@ -270,6 +270,24 @@ struct Stats {
     pages: u64,
     paths: HashSet<PathBuf>,
 }
+fn image_extension(ext: &str) -> bool {
+    matches!(
+        ext,
+        "png"
+            | "apng"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "svg"
+            | "avif"
+            | "bmp"
+            | "ico"
+            | "tif"
+            | "tiff"
+            | "jxl"
+    )
+}
 fn scan(dir: &Path, md: bool, s: &mut Stats) -> io::Result<()> {
     let mut dirs = vec![dir.to_owned()];
     while let Some(p) = dirs.pop() {
@@ -292,24 +310,7 @@ fn scan(dir: &Path, md: bool, s: &mut Stats) -> io::Result<()> {
                 .and_then(|v| v.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            if t.len() > 0
-                && matches!(
-                    ext.as_str(),
-                    "png"
-                        | "apng"
-                        | "jpg"
-                        | "jpeg"
-                        | "gif"
-                        | "webp"
-                        | "svg"
-                        | "avif"
-                        | "bmp"
-                        | "ico"
-                        | "tif"
-                        | "tiff"
-                        | "jxl"
-                )
-            {
+            if t.len() > 0 && image_extension(&ext) {
                 s.images += 1;
             }
             if t.len() > 0
@@ -509,8 +510,14 @@ impl Manager {
             } else if preparation_failed || !status.success() || scanned.is_err() {
                 "failed"
             } else {
-                let check =
+                let mut check =
                     audit::verify(&finished.dir, &finished.mode, &stats.paths).map_err(io_err)?;
+                if check.restore_images(&finished.dir.join("site")) {
+                    stats = Stats::default();
+                    scan(&finished.dir.join("site"), false, &mut stats).map_err(io_err)?;
+                    check = audit::verify(&finished.dir, &finished.mode, &stats.paths)
+                        .map_err(io_err)?;
+                }
                 visited = check.visited;
                 remote_images = check.remote_images;
                 stats.pages = check.pages;
@@ -800,6 +807,46 @@ mod export_tests {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+    #[test]
+    fn empty_query_image_aliases_are_exact_and_never_overwrite() {
+        let tmp = Temp::new();
+        let site = tmp.0.join("site");
+        let images = site.join("img");
+        fs::create_dir_all(&images).unwrap();
+        for name in [
+            "one.d41d8cd98f.jpg",
+            "two.PNG",
+            "three.d41d8cd98f.png",
+            "app.d41d8cd98f.js",
+            "other.abcd.png",
+        ] {
+            fs::write(images.join(name), [1, 2, 3]).unwrap();
+        }
+        fs::write(
+            site.join("index.html"),
+            r#"<img src="img/one.jpg"><img src="img/two.d41d8cd98f.PNG">
+            <img src="img/three.png?variant=3"><img src="img/app.js">
+            <img src="img/other.png"><img src="img/one.jpg">"#,
+        )
+        .unwrap();
+        let mut stats = Stats::default();
+        scan(&site, false, &mut stats).unwrap();
+        let check = audit::verify(&tmp.0, "offline", &stats.paths).unwrap();
+        assert!(!images.join("one.jpg").exists());
+        assert!(check.restore_images(&site));
+        assert_eq!(fs::read(images.join("one.jpg")).unwrap(), [1, 2, 3]);
+        assert_eq!(
+            fs::read(images.join("two.d41d8cd98f.PNG")).unwrap(),
+            [1, 2, 3]
+        );
+        for name in ["three.png", "app.js", "other.png"] {
+            assert!(!images.join(name).exists());
+        }
+        fs::write(images.join("one.jpg"), "user data").unwrap();
+        assert!(!check.restore_images(&site));
+        assert_eq!(fs::read(images.join("one.jpg")).unwrap(), b"user data");
+    }
+
     #[test]
     fn zip_publish_requires_complete_input_and_preserves_a_concurrent_file() {
         let tmp = Temp::new();

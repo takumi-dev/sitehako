@@ -57,7 +57,15 @@ fn main() {
             fs::write("site/next.html", "next").unwrap();
         }
         fs::write("site/index.html", "<img src='x.jpg'><img src='y.png'>").unwrap();
-        fs::write("site/x.jpg", "image1").unwrap();
+        fs::write(
+            if one {
+                "site/x.jpg"
+            } else {
+                "site/x.d41d8cd98f.jpg"
+            },
+            "image1",
+        )
+        .unwrap();
         fs::write("site/y.png", "image2").unwrap();
         fs::write("site/style.css", "body{}").unwrap();
         fs::write("site/script.js", "void 0").unwrap();

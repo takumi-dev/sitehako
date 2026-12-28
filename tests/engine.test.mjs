@@ -141,6 +141,15 @@ test(
       const log = await readFile(join(folder, 'engine.log'), 'utf8').catch(() =>
         readFile(join(folder, 'discovery.log'), 'utf8'))
       const summary = await readFile(join(folder, 'audit.json'), 'utf8').catch(() => 'unavailable')
+      if (row[1] !== 'done') {
+        const output = join(folder, 'site')
+        const names = await readdir(output, { recursive: true })
+        console.log('Local fixture output', mode, names)
+        for (const file of names.filter(name => name.endsWith('.html'))) {
+          const html = await readFile(join(output, file), 'utf8')
+          console.log(file, html.match(/(?:href|src)=["'][^"']+["']/gi))
+        }
+      }
       assert.equal(row[1], 'done', [mode, summary, log.replaceAll(root, '[temp]').slice(-1600)].join('\n'))
       assert.equal(JSON.parse(summary).pages, 2, 'Redirect shortcuts must not count as saved pages')
       const site = join(folder, 'site')
@@ -328,9 +337,10 @@ test(
       }
       assert.fail('Test engine did not finish')
     }
-    const { updates, row } = await sample('live', '2', '1', 'done')
-    assert.deepEqual(row.slice(2, 4), ['2', '6'])
-    assert.equal(row[5], '2')
+    const { updates, row, dir: live } = await sample('live', '2', '1', 'done')
+    assert.deepEqual(row.slice(2, 4), ['2', '7'])
+    assert.equal(row[5], '3')
+    assert.equal(await readFile(join(live, 'site', 'x.jpg'), 'utf8'), 'image1')
     // Progress arrives while site/ is still empty, before the export is written.
     for (const [phase, done, total] of [
       ['discover', '1', '2'], ['fetch', '1', '5'], ['fetch', '4', '7'],
