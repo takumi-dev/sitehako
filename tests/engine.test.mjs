@@ -44,6 +44,7 @@ async function extract(folder) {
 async function setup(t, engine) {
   const root = await mkdtemp(join(tmpdir(), 'sitehako test 日本語 '))
   const child = spawn(exe, [], {
+    stdio: ['pipe', 'pipe', 'inherit'],
     env: { ...process.env, SITEHAKO_DIR: root, ...(engine ? { SITEHAKO_ENGINE: engine } : {}) },
   })
   const lines = createInterface({ input: child.stdout })

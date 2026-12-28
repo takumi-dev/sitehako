@@ -111,6 +111,10 @@ fn zip(root: &Path, files: u64) -> Reply {
     let mut cmd = {
         // Keep paths out of PowerShell source and preserve Unicode on Windows.
         let mut c = program("powershell.exe");
+        #[cfg(debug_assertions)]
+        if env::var_os("SITEHAKO_TEST_DIAGNOSTICS").is_some() {
+            c.stderr(Stdio::inherit());
+        }
         c.env("SITEHAKO_ZIP_SOURCE", root.join("site"))
             .env("SITEHAKO_ZIP_OUTPUT", &temp)
             .env("SITEHAKO_ZIP_COUNT", files.to_string())

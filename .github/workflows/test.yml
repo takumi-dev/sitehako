@@ -15,6 +15,24 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm run test:browser
+      - name: Exercise ZIP checks directly under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $folder = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid()))
+          $env:SITEHAKO_ZIP_SOURCE = (New-Item -ItemType Directory -Path (Join-Path $folder.FullName 'site')).FullName
+          $env:SITEHAKO_ZIP_OUTPUT = Join-Path $folder.FullName 'test.zip'
+          $env:SITEHAKO_ZIP_COUNT = '1'
+          [IO.File]::WriteAllText((Join-Path $env:SITEHAKO_ZIP_SOURCE 'index.html'), 'Example')
+          & ./native/src/zip-windows.ps1
+          if (!(Test-Path -LiteralPath $env:SITEHAKO_ZIP_OUTPUT)) { throw 'ZIP not created' }
+          $env:SITEHAKO_ZIP_OUTPUT = Join-Path $folder.FullName 'wrong-count.zip'
+          $env:SITEHAKO_ZIP_COUNT = '2'
+          try {
+            & ./native/src/zip-windows.ps1
+            throw 'Incorrect count accepted'
+          } catch {
+            if ($_.Exception.Message -ne 'ZIP file count changed') { throw }
+          }
   check:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -43,6 +61,7 @@ jobs:
       - run: npm test
         env:
           SITEHAKO_STRESS: '1'
+          SITEHAKO_TEST_DIAGNOSTICS: '1'
           REQUIRE_ENGINE: ${{ runner.os == 'Windows' && '1' || '' }}
       - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol
       - name: Test extracted Windows package with WebView2
