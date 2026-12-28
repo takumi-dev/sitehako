@@ -40,15 +40,11 @@ jobs:
       - run: cargo fmt --manifest-path native/Cargo.toml --check
       - run: cargo clippy --manifest-path native/Cargo.toml --locked --all-targets -- -D warnings
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
-      - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol
       - run: npm test
         env:
           SITEHAKO_STRESS: '1'
           REQUIRE_ENGINE: ${{ runner.os == 'Windows' && '1' || '' }}
-      - name: Validate MSIX with the Windows SDK and launch its extracted executable
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: ./scripts/windows-msix.ps1
+      - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol
       - name: Test extracted Windows package with WebView2
         if: runner.os == 'Windows'
         shell: pwsh
@@ -57,9 +53,18 @@ jobs:
         if: runner.os == 'Windows' && github.event_name == 'push' && github.event.repository.private
         with:
           name: SiteHako-windows-x64
-          path: |
-            build/SiteHako-windows-x64.zip
-            build/SiteHako-check-x64.msix
+          path: build/SiteHako-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+      - name: Validate MSIX with the Windows SDK and launch its extracted executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/windows-msix.ps1
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.event.repository.private
+        with:
+          name: SiteHako-check-x64
+          path: build/SiteHako-check-x64.msix
           if-no-files-found: error
           retention-days: 7
       - name: Verify signed SiteOne and test all export modes

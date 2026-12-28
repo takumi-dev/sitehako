@@ -62,6 +62,8 @@ Only archive content you are entitled to copy. The starting URL cannot contain c
 
 **Saved** requires a successful exit, at least one usable page and no issues detected by the export checks. **Review needed** indicates empty files, unresolved references, request errors or skipped checks. Choose **Check files** to inspect the current copy. ZIP export rechecks the copy and stops if issues remain. Stopped and failed jobs keep their output on disk. A new job always uses a separate folder.
 
+SiteOne directory shortcuts do not count as content pages. The checker verifies their destinations separately and flags missing or empty pages. Before publishing the ZIP, macOS tests archive integrity and Windows compares the entry count, sizes and SHA-256 checksums with the source files.
+
 The checker reads UTF-8 HTML or Markdown up to 4 MiB per page and SiteOne 2.5.1 JSON reports up to 32 MiB. It compares common HTML links and asset references against the exported files without network access. It does not evaluate CSS URLs, srcset, Markdown links, remote navigation, scripts or dynamically generated routes. Initial diagnostics are saved alongside the site in `audit.json`. Reports and logs stay out of the ZIP. Test key pages offline and keep an independent backup before migration.
 
 Counts refer to files already written, not a predicted total. Limits, redirects, robots rules, browser-only rendering and unlinked resources can leave gaps. Login, forms, databases and server code are not reproduced. Interrupted jobs keep partial files. Review engine.log when a job fails.

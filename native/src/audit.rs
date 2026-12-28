@@ -169,6 +169,22 @@ impl Audit {
     }
 }
 
+// SiteOne creates a sibling .html shortcut for directories containing index.html.
+// Recognize only this bounded, downward-only shape. Each target is independently
+// inspected by verify, so a shortcut cannot make a broken or empty export pass.
+fn shortcut(relative: &Path, html: &str) -> Option<PathBuf> {
+    let stem = relative.file_stem()?.to_str()?;
+    if stem.is_empty()
+        || matches!(stem, "." | "..")
+        || stem.contains(['?', '#', '%', '&', '"', '\\', ':'])
+    {
+        return None;
+    }
+    let expected =
+        format!(r#"<!DOCTYPE html><meta http-equiv="refresh" content="0;url={stem}/index.html">"#);
+    (html.trim() == expected).then(|| relative.with_file_name(stem).join("index.html"))
+}
+
 pub(super) fn verify(dir: &Path, mode: &str, files: &HashSet<PathBuf>) -> io::Result<Audit> {
     let mut out = Audit::default();
     let root = dir.join("site");
@@ -214,7 +230,21 @@ pub(super) fn verify(dir: &Path, mode: &str, files: &HashSet<PathBuf>) -> io::Re
             continue;
         }
         if !md {
+            if let Some(target) = shortcut(relative, &text) {
+                if !files.contains(&target) {
+                    out.missing += 1;
+                    out.example(relative);
+                }
+                continue;
+            }
             let doc = Document::from(text.as_str());
+            if doc.select("meta[http-equiv]").iter().any(|m| {
+                m.attr("http-equiv")
+                    .is_some_and(|s| s.trim().eq_ignore_ascii_case("refresh"))
+            }) {
+                out.unchecked += 1;
+                out.example(relative);
+            }
             out.references(&doc, relative, files, mode == "migrate");
             doc.select("script,style,template").remove();
             let body = doc.select("body");

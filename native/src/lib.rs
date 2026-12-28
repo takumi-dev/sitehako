@@ -87,7 +87,10 @@ fn show(path: &Path) -> Reply {
     c.arg(path).spawn().map_err(io_err)?;
     Ok(vec![])
 }
-fn zip(root: &Path) -> Reply {
+fn zip(root: &Path, files: u64) -> Reply {
+    if files == 0 {
+        return Err("empty".into());
+    }
     let output = root.join("site.zip");
     if output.symlink_metadata().is_ok() {
         return Err("exists".into());
@@ -110,14 +113,13 @@ fn zip(root: &Path) -> Reply {
         let mut c = program("powershell.exe");
         c.env("SITEHAKO_ZIP_SOURCE", root.join("site"))
             .env("SITEHAKO_ZIP_OUTPUT", &temp)
-            .args(["-NoProfile", "-NonInteractive", "-Command", concat!(
-                "$ErrorActionPreference='Stop'; ",
-                "[AppContext]::SetSwitch('Switch.System.IO.Compression.ZipFile.UseBackslash', $false); ",
-                "Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem; ",
-                "[IO.Compression.ZipFile]::CreateFromDirectory(",
-                "$env:SITEHAKO_ZIP_SOURCE, $env:SITEHAKO_ZIP_OUTPUT, ",
-                "[IO.Compression.CompressionLevel]::Optimal, $false, [Text.Encoding]::UTF8)"
-            )]);
+            .env("SITEHAKO_ZIP_COUNT", files.to_string())
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                include_str!("zip-windows.ps1"),
+            ]);
         c
     };
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -129,7 +131,12 @@ fn zip(root: &Path) -> Reply {
             .arg(".");
         c
     };
-    if !cmd.status().map_err(io_err)?.success() {
+    if !cmd.status().is_ok_and(|status| status.success()) {
+        let _ = fs::remove_file(temp);
+        return Err("zip".into());
+    }
+    #[cfg(not(windows))]
+    if !zip_integrity(&temp) {
         let _ = fs::remove_file(temp);
         return Err("zip".into());
     }
@@ -145,6 +152,22 @@ fn zip(root: &Path) -> Reply {
     })?;
     Ok(vec![])
 }
+// Only test a newly created archive. No files are extracted by this command.
+#[cfg(not(windows))]
+fn zip_integrity(path: &Path) -> bool {
+    program(if cfg!(target_os = "macos") {
+        "/usr/bin/unzip"
+    } else {
+        "unzip"
+    })
+    .env_remove("UNZIP")
+    .env_remove("UNZIPOPT")
+    .arg("-tqq")
+    .arg(path)
+    .status()
+    .is_ok_and(|status| status.success())
+}
+
 fn publish_zip(temp: &Path, output: &Path) -> io::Result<()> {
     let meta = audit::metadata(temp)?;
     if !meta.is_file() || meta.len() < 22 {
@@ -539,7 +562,7 @@ impl Manager {
                     if check.state() != "done" {
                         return Err("incomplete".into());
                     }
-                    return zip(&dir);
+                    return zip(&dir, stats.files);
                 }
                 if mode == "md" {
                     return Err("args".into());
@@ -701,6 +724,27 @@ mod export_tests {
         );
         assert_eq!(fs::read(&output).unwrap(), b"already here");
         assert!(publish_zip(&src, &tmp.0.join("absent/other.zip")).is_err());
+    }
+    #[test]
+    #[cfg(not(windows))]
+    fn zip_integrity_rejects_truncated_archives_and_damaged_entries() {
+        let tmp = Temp::new();
+        let site = tmp.0.join("site");
+        fs::create_dir(&site).unwrap();
+        fs::write(site.join("data.bin"), [0x55; 32768]).unwrap();
+        assert_eq!(zip(&tmp.0, 0), Err("empty".into()));
+        zip(&tmp.0, 1).unwrap();
+        let path = tmp.0.join("site.zip");
+        assert!(zip_integrity(&path));
+        let mut bytes = fs::read(&path).unwrap();
+        assert_eq!(&bytes[..4], b"PK\x03\x04");
+        let field = |i: usize| u16::from_le_bytes([bytes[i], bytes[i + 1]]) as usize;
+        let data = 30 + field(26) + field(28);
+        bytes[data + 3] ^= 0xff;
+        fs::write(&path, &bytes).unwrap();
+        assert!(!zip_integrity(&path));
+        fs::write(&path, &bytes[..32]).unwrap();
+        assert!(!zip_integrity(&path));
     }
     #[test]
     fn relative_roots_and_malformed_arguments_are_rejected() {

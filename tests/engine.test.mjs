@@ -127,7 +127,9 @@ test(
       } while (performance.now() < deadline)
       const folder = join(root, id)
       const log = await readFile(join(folder, 'engine.log'), 'utf8')
-      assert.equal(row[1], 'done', log.replaceAll(root, '[temp]').slice(-1600))
+      const summary = await readFile(join(folder, 'audit.json'), 'utf8').catch(() => 'unavailable')
+      assert.equal(row[1], 'done', [mode, summary, log.replaceAll(root, '[temp]').slice(-1600)].join('\n'))
+      assert.equal(JSON.parse(summary).pages, 2, 'Redirect shortcuts must not count as saved pages')
       const site = join(folder, 'site')
       const files = await readdir(site, { recursive: true })
       console.log(mode, files.slice(0, 15))
@@ -142,6 +144,12 @@ test(
       const zip = join(folder, 'site.zip')
       assert((await stat(zip)).size > 0)
       const exported = await extract(folder)
+      for (const name of files) {
+        const original = join(site, name)
+        if ((await stat(original)).isFile()) {
+          assert.deepEqual(await readFile(join(folder, 'extracted', name)), await readFile(original))
+        }
+      }
       assert.doesNotMatch(exported.join('\n'), /engine\.log|info\.txt|report\.json/)
       assert(exported.some((name) => name.endsWith(mode === 'md' ? '.md' : '.html')))
     }
@@ -417,3 +425,65 @@ test(
     }
   },
 )
+
+test('SiteOne shortcut pages require a usable target and never inflate page counts', async (t) => {
+  const { root, ask } = await setup(t)
+  const { site, id } = await exported(root)
+  const stub = (path) => '<!DOCTYPE html><meta http-equiv="refresh" content="0;url=' + path + '">'
+  const audit = async () => {
+    const [ok, state, data] = await ask('audit', id)
+    assert.equal(ok, 'ok')
+    const { pages, empty, missing, unchecked } = JSON.parse(data)
+    return [state, pages, empty, missing, unchecked]
+  }
+  const folder = join(site, 'docs', '資料')
+  const alias = join(site, 'docs', '資料.html')
+  const target = join(folder, 'index.html')
+  await mkdir(folder, { recursive: true })
+  await writeFile(alias, stub('資料/index.html'))
+  assert.deepEqual(await audit(), ['partial', 1, 0, 1, 0])
+  assert.deepEqual(await ask('zip', id), ['error', 'incomplete'])
+  await writeFile(target, '  ')
+  assert.deepEqual(await audit(), ['partial', 1, 1, 0, 0])
+  await writeFile(target, '<h1>資料</h1>')
+  assert.deepEqual(await audit(), ['done', 2, 0, 0, 0])
+  for (const path of ['資料.html', '../index.html', 'https://example.org/', 'missing.html']) {
+    await writeFile(alias, stub(path))
+    assert.deepEqual(await audit(), ['partial', 2, 1, 0, 1])
+  }
+  await writeFile(alias, stub('資料/index.html') + '<script>void 0</script>')
+  assert.deepEqual(await audit(), ['partial', 2, 1, 0, 1])
+  await writeFile(alias, stub('資料/index.html'))
+  await rm(join(site, 'index.html'))
+  await truncate(target)
+  assert.deepEqual(await audit(), ['empty', 0, 1, 0, 0])
+})
+
+test('directory aliases cannot pull files from outside a save into a ZIP', async (t) => {
+  const { root, ask } = await setup(t)
+  const { site, id, dir } = await exported(root)
+  const outside = join(root, 'other')
+  await mkdir(outside)
+  await writeFile(join(outside, 'private.txt'), 'other export')
+  await symlink(outside, join(site, 'linked'), process.platform === 'win32' ? 'junction' : 'dir')
+  for (const action of ['audit', 'zip', 'preview'])
+    assert.deepEqual(await ask(action, id), ['error', 'io'])
+  assert.equal((await readdir(dir)).includes('site.zip'), false)
+  assert.equal(await readFile(join(outside, 'private.txt'), 'utf8'), 'other export')
+})
+
+test('ZIP round trip preserves a binary asset and deeply nested portable filenames', async (t) => {
+  const { root, ask } = await setup(t)
+  const { site, id, dir } = await exported(root)
+  const nested = join('日本語', 'part 2', 'a+b', 'files')
+  await mkdir(join(site, nested), { recursive: true })
+  const file = join(nested, "data [1] & 'sample'.bin")
+  const bytes = Buffer.alloc(1024 * 1024 + 1)
+  for (let i = 0; i < bytes.length; i++) bytes[i] = i % 256
+  await writeFile(join(site, file), bytes)
+  assert.deepEqual(await ask('zip', id), ['ok'])
+  const entries = await extract(dir)
+  assert(entries.includes(file))
+  assert.deepEqual(await readFile(join(dir, 'extracted', file)), bytes)
+  assert.equal((await readdir(dir)).includes('.exporting.zip'), false)
+})
