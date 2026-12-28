@@ -10,7 +10,7 @@
 
 | お使いの環境 | ダウンロード | 起動方法 |
 | --- | --- | --- |
-| Windows x64 | [Windows版ZIP](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-windows-x64.zip) | SiteHako.exe を開きます。WebView2が必要です。アプリは未署名です。 |
+| Windows x64 | [Windows版ZIP](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-windows-x64.zip) | SiteHako.exe を開きます。WebView2とVisual C++ v14ランタイム（x64）が必要です。アプリは未署名です。 |
 | Appleシリコン搭載Mac | [Mac版ZIP](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-macOS-arm64.zip) | SiteHako.app を開きます。アドホック署名済みで、Appleの公証は受けていません。 |
 
 OSの保護機能により起動できない場合があります。保護機能は有効にしたまま、必要に応じて下記のビルド手順を利用してください。配布ファイルの照合にはリリースに含まれる SHA256SUMS を使えます。HTMLデモでは設定を試して保存コマンドを作成できます。サイトの取得は行いません。
@@ -103,6 +103,10 @@ node scripts/build-release.mjs --tauri
 SiteOneの公式リリースにあるSHA-256とダウンロード内容を照合し、テスト用サイトを保存します。作成したZIPを別フォルダに展開して画面からRustへの接続とエンジンの検出を確認します。成功すると署名なしのポータブル版 `build/SiteHako-windows-x64.zip` が生成されます。フォルダごと展開して使います。Windowsのtar.exeでは日本語のファイル名を読み取れない場合があります。サイトのZIPはPowerShell 7のExpand-Archiveで展開してください。
 
 ### Microsoft Store向けの準備
+
+[プライバシーポリシー](PRIVACY.md) · [提出前の手順](packaging/windows/store/README.ja.md) · [掲載文と審査メモ](packaging/windows/store/listing.md)
+
+公開済みのWindows版ZIPを再利用するには、Python 3.9以上で `python3 scripts/store-kit.py <Windows版ZIPのパス>` を実行します。v0.1.0のハッシュが一致した場合に限り `build/store/SiteHako-0.1.0-StoreKit.zip` を作成します。展開先のWindowsで `./prepare.ps1` を実行して仮のMSIXを確認します。GitHub ActionsのDesktop checksを手動実行すると、架空の識別子でキットの動作を検証します。提出やアップロードは行いません。
 
 Windowsのビルド後、Windows 10/11 SDKがある環境で `./scripts/windows-msix.ps1` を実行します。検証用の仮の識別子でMSIXを作成し、展開後のファイルとアプリの起動を確認します。インストール済み環境でのテストとストア認定は別途必要です。
 

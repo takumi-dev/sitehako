@@ -10,7 +10,7 @@ Both desktop ZIPs include SiteOne Crawler 2.5.1. Extract the entire ZIP before o
 
 | Platform | File | Start here |
 | --- | --- | --- |
-| Windows x64 | [Windows ZIP](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-windows-x64.zip) | Open SiteHako.exe. WebView2 is required. The app is unsigned. |
+| Windows x64 | [Windows ZIP](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-windows-x64.zip) | Open SiteHako.exe. Requires WebView2 and the Visual C++ v14 x64 runtime. The app is unsigned. |
 | macOS on Apple silicon | [macOS ZIP](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-macOS-arm64.zip) | Open SiteHako.app. This build is ad hoc signed and has not been notarized by Apple. |
 
 Your OS may block these builds. Keep system protections enabled. If necessary, use the build instructions below. The release includes SHA256SUMS for checking downloads. The HTML demo generates a command locally and does not download a website.
@@ -85,6 +85,10 @@ Progress shows elapsed time and processed requests out of those currently known 
 Counts refer to files already written, not a predicted total. Limits, redirects, robots rules, browser-only rendering and unlinked resources can leave gaps. Login, forms, databases and server code are not reproduced. Interrupted jobs keep partial files. Check discovery.log or engine.log when a job fails.
 
 ## Microsoft Store preparation
+
+[Privacy policy](PRIVACY.md) · [Store listing and certification notes](packaging/windows/store/listing.md) · [Checklist in Japanese](packaging/windows/store/README.ja.md)
+
+To reuse the published x64 binaries, run `python3 scripts/store-kit.py <path-to-Windows-ZIP>` with Python 3.9+. Only the pinned v0.1.0 ZIP is accepted. Extract `build/store/SiteHako-0.1.0-StoreKit.zip` on Windows and run `./prepare.ps1` for a preview, or `./prepare.ps1 -Store` with the three public manifest values. The kit requires the Windows SDK, WebView2 and the x64 Visual C++ v14 runtime for the unpacked checks. A manual Desktop checks workflow run tests the kit with synthetic identifiers. No upload or submission occurs.
 
 On Windows with the Windows SDK, run `./scripts/windows-msix.ps1` after the Windows build. It uses a preview identity, packs and unpacks an unsigned MSIX with MakeAppx, compares the payload hashes and launches the unpacked executable. This does not install or submit the package. Installed-app testing and certification are separate steps.
 

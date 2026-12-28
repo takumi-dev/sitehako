@@ -10,3 +10,4 @@ magick src-tauri/icons/icon.png -define icon:auto-resize=256,128,64,48,32,16 -st
 for size in 44 50 150; do
   render "$size" "packaging/windows/Assets/Logo$size.png"
 done
+render 300 packaging/windows/store/StoreLogo.png

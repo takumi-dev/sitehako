@@ -3,6 +3,18 @@ on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
+  store-kit:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python tests/store-kit.py
+      - name: Verify kit with preview and synthetic identities (no submission)
+        shell: pwsh
+        run: ./tests/store-kit.ps1
   interface:
     runs-on: windows-latest
     timeout-minutes: 12
