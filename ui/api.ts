@@ -6,31 +6,44 @@ declare global {
     __TAURI__?: { core: { invoke: (cmd: string, data: unknown) => Promise<string[]> } }
   }
 }
-const token = location.hash.slice(1)
-const mac = window.webkit?.messageHandlers?.sitehako
-export const demo = !mac && !window.__TAURI__ && !token
-export async function call(action: string, ...args: string[]): Promise<string[]> {
-  if (window.__TAURI__) return window.__TAURI__.core.invoke('request', { action, args })
-  if (mac) {
-    const [result, ...data] = await mac.postMessage([action, ...args])
-    if (result !== 'ok') throw data[0]
-    return data
+// Only the local development server issues a 32-byte session token.
+// A fragment on a hosted demo must never trigger a request to its host.
+export function createBridge(host: Window, source: Pick<Location, 'origin' | 'hash'>) {
+  const tauri = host.__TAURI__
+  const mac = host.webkit?.messageHandlers?.sitehako
+  const token = /^http:\/\/127\.0\.0\.1:\d+$/.test(source.origin) && /^#[a-f0-9]{64}$/.test(source.hash)
+    ? source.hash.slice(1)
+    : ''
+  const demo = !mac && !tauri && !token
+  async function call(action: string, ...args: string[]): Promise<string[]> {
+    if (tauri) return tauri.core.invoke('request', { action, args })
+    if (mac) {
+      const [result, ...data] = await mac.postMessage([action, ...args])
+      if (result !== 'ok') throw data[0] || 'bridge'
+      return data
+    }
+    if (demo) {
+      if (action === 'config') return ['Downloads/SiteHako', 'true']
+      if (action === 'list') return []
+      throw 'bridge'
+    }
+    const res = await host.fetch('/request', {
+      method: 'POST',
+      headers: { 'x-session': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, args }),
+      redirect: 'error',
+    })
+    if (!res.ok) throw 'bridge'
+    const payload = await res.json()
+    if (payload?.error) throw payload.error
+    if (!Array.isArray(payload?.value) || !payload.value.every((v: unknown) => typeof v === 'string'))
+      throw 'bridge'
+    return payload.value
   }
-  if (demo) {
-    if (action === 'config') return ['Downloads/SiteHako', 'true']
-    if (action === 'list') return []
-    throw 'bridge'
-  }
-  const res = await fetch('/request', {
-    method: 'POST',
-    headers: { 'x-session': token, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action, args }),
-  })
-  if (!res.ok) throw 'bridge'
-  const { value, error } = await res.json()
-  if (error) throw error
-  return value
+  return { call, demo }
 }
+
+export const { call, demo } = createBridge(window, location)
 
 export function normalized(input: string) {
   const s = input.trim()

@@ -12,7 +12,8 @@
     "demo": "npm run build && node scripts/standalone.mjs",
     "mac": "bash scripts/mac.sh",
     "test:browser": "npm run demo && node tests/browser.mjs",
-    "coverage": "bash scripts/coverage.sh"
+    "coverage": "bash scripts/coverage.sh && npm run coverage:api",
+    "coverage:api": "node --experimental-test-coverage --test-coverage-include=ui/api.ts --test-coverage-lines=100 --test tests/ui.test.mjs"
   },
   "dependencies": {
     "react": "19.3.1",

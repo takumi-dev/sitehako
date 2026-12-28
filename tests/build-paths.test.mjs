@@ -25,3 +25,24 @@ test('binary path gate detects both encodings without printing the private path'
   await writeFile(file, '/sitehako/native/src/lib.rs\0/cargo/registry')
   assert.equal(run().status, 0)
 })
+
+test('only the upstream hosted registry is recognized, never a second path', async () => {
+  const { containsBuildPath } = await import('../scripts/build-path-policy.mjs')
+  for (const home of ['/Users/runner', 'C:\\Users\\runneradmin', 'C:/Users/runneradmin']) {
+    const sep = home.includes('\\') ? '\\' : '/'
+    const cargo = home + sep + '.cargo'
+    const file = [cargo, 'registry', 'src', 'crate', 'foo.rs'].join(sep)
+    for (const enc of ['utf8', 'utf16le']) {
+      const data = Buffer.from(file + '\0' + file, enc)
+      assert(containsBuildPath(data, home, false))
+      assert(!containsBuildPath(data, home, true))
+      assert(!containsBuildPath(data, cargo, true))
+      for (const suffix of ['/work/sitehako', '/.cargo/git', '/.cargo/registry/srcx/', '-other']) {
+        const mixed = Buffer.concat([data, Buffer.from(home + suffix, enc)])
+        assert(containsBuildPath(mixed, home, true))
+      }
+    }
+  }
+  const home = '/home/example'
+  assert(containsBuildPath(Buffer.from(home + '/.cargo/registry/src/'), home, true))
+})

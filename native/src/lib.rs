@@ -46,7 +46,7 @@ fn engine() -> Option<PathBuf> {
     }
     paths.into_iter().find(|p| p.is_absolute() && p.is_file())
 }
-fn pick() -> Option<PathBuf> {
+fn pick(run: impl FnOnce(&mut Command) -> io::Result<std::process::Output>) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     let mut c = {
         let mut c = program("/usr/bin/osascript");
@@ -65,7 +65,7 @@ fn pick() -> Option<PathBuf> {
         c.args(["--file-selection", "--directory"]);
         c
     };
-    let output = c.stdout(Stdio::piped()).output().ok()?;
+    let output = run(c.stdout(Stdio::piped())).ok()?;
     let p = PathBuf::from(
         String::from_utf8(output.stdout)
             .ok()?
@@ -73,88 +73,97 @@ fn pick() -> Option<PathBuf> {
     );
     (output.status.success()
         && p.is_absolute()
-        && p.is_dir()
+        && audit::metadata(&p).is_ok_and(|m| m.is_dir())
         && !p.to_string_lossy().contains(char::is_control))
     .then_some(p)
 }
-fn show(path: &Path) -> Reply {
+fn show(path: &Path, launch: impl FnOnce(&mut Command) -> io::Result<()>) -> Reply {
     #[cfg(target_os = "macos")]
     let mut c = program("/usr/bin/open");
     #[cfg(windows)]
     let mut c = program("explorer.exe");
     #[cfg(not(any(windows, target_os = "macos")))]
     let mut c = program("xdg-open");
-    c.arg(path).spawn().map_err(io_err)?;
+    launch(c.arg(path)).map_err(io_err)?;
     Ok(vec![])
 }
 fn zip(root: &Path, files: u64) -> Reply {
     if files == 0 {
         return Err("empty".into());
     }
+    create_zip(root, |temp| {
+        #[cfg(target_os = "macos")]
+        let mut cmd = {
+            let mut c = program("/usr/bin/ditto");
+            c.args(["-c", "-k", "--norsrc"])
+                .arg(root.join("site"))
+                .arg(temp);
+            c
+        };
+        #[cfg(windows)]
+        let mut cmd = {
+            // Keep paths out of PowerShell source and preserve Unicode on Windows.
+            let mut c = program("powershell.exe");
+            #[cfg(debug_assertions)]
+            if env::var_os("SITEHAKO_TEST_DIAGNOSTICS").is_some() {
+                c.stderr(Stdio::inherit());
+            }
+            c.env("SITEHAKO_ZIP_SOURCE", root.join("site"))
+                .env("SITEHAKO_ZIP_OUTPUT", temp)
+                .env("SITEHAKO_ZIP_COUNT", files.to_string())
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    include_str!("zip-windows.ps1"),
+                ]);
+            c
+        };
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let mut cmd = {
+            let mut c = program("zip");
+            c.current_dir(root.join("site"))
+                .args(["-q", "-r"])
+                .arg(temp)
+                .arg(".");
+            c
+        };
+        cmd.status().is_ok_and(|status| status.success())
+    })
+}
+
+fn zip_error(err: io::Error) -> String {
+    if err.kind() == io::ErrorKind::AlreadyExists {
+        "exists".into()
+    } else {
+        "zip".into()
+    }
+}
+
+fn create_zip(root: &Path, compress: impl FnOnce(&Path) -> bool) -> Reply {
     let output = root.join("site.zip");
     if output.symlink_metadata().is_ok() {
         return Err("exists".into());
     }
-    let temp = root.join(".exporting.zip");
-    if temp.symlink_metadata().is_ok() {
-        return Err("exists".into());
-    }
-    #[cfg(target_os = "macos")]
-    let mut cmd = {
-        let mut c = program("/usr/bin/ditto");
-        c.args(["-c", "-k", "--norsrc"])
-            .arg(root.join("site"))
-            .arg(&temp);
-        c
-    };
-    #[cfg(windows)]
-    let mut cmd = {
-        // Keep paths out of PowerShell source and preserve Unicode on Windows.
-        let mut c = program("powershell.exe");
-        #[cfg(debug_assertions)]
-        if env::var_os("SITEHAKO_TEST_DIAGNOSTICS").is_some() {
-            c.stderr(Stdio::inherit());
+    // Reserve the staging name atomically. Two instances must never share a
+    // temporary archive or remove the other instance's in-progress output.
+    let stage = root.join(".exporting.zip");
+    fs::create_dir(&stage).map_err(zip_error)?;
+    let temp = stage.join("site.zip");
+    let result = (|| {
+        if !compress(&temp) {
+            return Err("zip".into());
         }
-        c.env("SITEHAKO_ZIP_SOURCE", root.join("site"))
-            .env("SITEHAKO_ZIP_OUTPUT", &temp)
-            .env("SITEHAKO_ZIP_COUNT", files.to_string())
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                include_str!("zip-windows.ps1"),
-            ]);
-        c
-    };
-    #[cfg(not(any(windows, target_os = "macos")))]
-    let mut cmd = {
-        let mut c = program("zip");
-        c.current_dir(root.join("site"))
-            .args(["-q", "-r"])
-            .arg(&temp)
-            .arg(".");
-        c
-    };
-    if !cmd.status().is_ok_and(|status| status.success()) {
-        let _ = fs::remove_file(temp);
-        return Err("zip".into());
-    }
-    #[cfg(not(windows))]
-    if !zip_integrity(&temp) {
-        let _ = fs::remove_file(temp);
-        return Err("zip".into());
-    }
-    // Publish without overwriting a ZIP concurrently created by another process.
-    let publish = publish_zip(&temp, &output);
+        #[cfg(not(windows))]
+        if !zip_integrity(&temp) {
+            return Err("zip".into());
+        }
+        publish_zip(&temp, &output).map_err(zip_error)?;
+        Ok(vec![])
+    })();
     let _ = fs::remove_file(temp);
-    publish.map_err(|err| {
-        if err.kind() == io::ErrorKind::AlreadyExists {
-            "exists"
-        } else {
-            "zip"
-        }
-    })?;
-    Ok(vec![])
+    let _ = fs::remove_dir(stage);
+    result
 }
 // Only test a newly created archive. No files are extracted by this command.
 #[cfg(not(windows))]
@@ -184,9 +193,17 @@ fn publish_zip(temp: &Path, output: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
         Err(_) => {}
     }
-    let mut source = fs::File::open(temp)?;
+    copy_exclusive(fs::File::open(temp)?, output, meta.len())
+}
+
+fn copy_exclusive(mut source: impl io::Read, output: &Path, expected: u64) -> io::Result<()> {
     let mut dest = fs::File::create_new(output)?;
-    let result = io::copy(&mut source, &mut dest).and_then(|_| dest.sync_all());
+    let result = io::copy(&mut source, &mut dest).and_then(|written| {
+        if written != expected {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        dest.sync_all()
+    });
     drop(dest);
     if result.is_err() {
         let _ = fs::remove_file(output);
@@ -385,10 +402,13 @@ impl Manager {
         }
         audit::metadata(&self.root).map_err(io_err)?;
         let dir = self.root.join(id);
-        for p in [&dir, &dir.join("site"), &dir.join("info.txt")] {
-            if audit::metadata(p).is_err() {
-                return Err("io".into());
-            }
+        if !audit::metadata(&dir).map_err(io_err)?.is_dir()
+            || !audit::metadata(&dir.join("site")).map_err(io_err)?.is_dir()
+            || !audit::metadata(&dir.join("info.txt"))
+                .map_err(io_err)?
+                .is_file()
+        {
+            return Err("io".into());
         }
         Ok(dir)
     }
@@ -500,13 +520,15 @@ impl Manager {
                     .ok()
                     .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
                 {
-                    stats.pages = stats
-                        .pages
-                        .min(saved["pages"].as_u64().unwrap_or(stats.pages));
-                    if saved["bytes"].as_u64() != Some(stats.bytes)
+                    let pages = saved["pages"].as_u64().unwrap_or(0);
+                    if pages == 0
+                        || pages > stats.pages
+                        || saved["bytes"].as_u64() != Some(stats.bytes)
                         || saved["files"].as_u64() != Some(stats.files)
                     {
                         status = "partial".into()
+                    } else {
+                        stats.pages = pages;
                     }
                 } else {
                     status = "partial".into()
@@ -529,13 +551,25 @@ impl Manager {
         Ok(rows)
     }
     pub fn request(&mut self, action: &str, args: &[String]) -> Reply {
+        self.dispatch(action, args, Command::output, |cmd| cmd.spawn().map(|_| ()))
+    }
+
+    // Only the two interactive OS operations need substitution in headless tests.
+    // Command construction and file selection always stay inside the manager.
+    fn dispatch(
+        &mut self,
+        action: &str,
+        args: &[String],
+        dialog: impl FnOnce(&mut Command) -> io::Result<std::process::Output>,
+        launch: impl FnOnce(&mut Command) -> io::Result<()>,
+    ) -> Reply {
         match (action, args) {
             ("config", []) => Ok(vec![
                 self.root.to_string_lossy().into_owned(),
                 engine().is_some().to_string(),
             ]),
             ("pick", []) if self.job.is_none() => {
-                if let Some(p) = pick() {
+                if let Some(p) = pick(dialog) {
                     self.root = p
                 }
                 self.request("config", &[])
@@ -547,7 +581,7 @@ impl Manager {
             ("folder" | "preview" | "zip" | "audit", [id]) if self.job.is_none() => {
                 let dir = self.checked(id)?;
                 if action == "folder" {
-                    return show(&dir);
+                    return show(&dir, launch);
                 }
                 let (_, mode, _) = info(&dir).ok_or("args")?;
                 let mut stats = Stats::default();
@@ -571,7 +605,7 @@ impl Manager {
                 if mode == "md" {
                     return Err("args".into());
                 }
-                show(&check.entry.ok_or("empty")?)
+                show(&check.entry.ok_or("empty")?, launch)
             }
             _ => Err("args".into()),
         }
@@ -810,6 +844,16 @@ mod export_tests {
         for (body, missing, unchecked) in [
             ("<a href=''>home</a>", 0, 0),
             ("<a href='https://example.org/external'>external</a>", 0, 0),
+            (
+                "<a href='https://example.org/' rel='noopener noreferrer'>guide</a>",
+                0,
+                0,
+            ),
+            (
+                "<link rel='stylesheet' href='https://example.org/theme.css'><p>docs</p>",
+                0,
+                1,
+            ),
             ("<a href='file:///outside.html'>unsafe</a>", 0, 1),
             ("<a href='http://['>malformed</a>", 0, 1),
             ("<a href='%FF'>encoding</a>", 0, 1),
@@ -823,5 +867,216 @@ mod export_tests {
             assert_eq!(a["missing"], missing, "{body}");
             assert_eq!(a["unchecked"], unchecked, "{body}");
         }
+    }
+    #[test]
+    fn copy_fallback_removes_partial_data_and_never_replaces_another_file() {
+        let temp = Temp::new();
+        let dst = temp.0.join("site.zip");
+        for length in [7, 9] {
+            assert_eq!(
+                copy_exclusive(&b"contents"[..], &dst, length)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::InvalidData
+            );
+            assert!(!dst.exists());
+        }
+        struct FailedRead;
+        impl io::Read for FailedRead {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::UnexpectedEof.into())
+            }
+        }
+        use io::Read;
+        assert!(copy_exclusive((&b"partial"[..]).chain(FailedRead), &dst, 14).is_err());
+        assert!(!dst.exists());
+        copy_exclusive(&b"contents"[..], &dst, 8).unwrap();
+        assert_eq!(
+            copy_exclusive(&b"new"[..], &dst, 3).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(dst).unwrap(), b"contents");
+    }
+
+    #[test]
+    fn picker_changes_root_only_for_successful_absolute_directories() {
+        #[cfg(unix)]
+        use std::os::unix::process::ExitStatusExt;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt;
+        let tmp = Temp::new();
+        let target = tmp.0.join("保存用 notes");
+        fs::create_dir(&target).unwrap();
+        let file = tmp.0.join("not-a-folder");
+        fs::write(&file, "file").unwrap();
+        let valid = format!("{}\r\n", target.display()).into_bytes();
+        let mut m = Manager {
+            root: tmp.0.clone(),
+            job: None,
+        };
+        for (bytes, status) in [
+            (Vec::new(), 0),
+            (b"relative".to_vec(), 0),
+            (vec![0xff], 0),
+            (file.to_string_lossy().as_bytes().to_vec(), 0),
+            (valid.clone(), 1),
+            (valid.clone(), 0),
+        ] {
+            let selected = status == 0 && bytes == valid;
+            let res = m
+                .dispatch(
+                    "pick",
+                    &[],
+                    |cmd| {
+                        #[cfg(target_os = "macos")]
+                        assert_eq!(cmd.get_program(), "/usr/bin/osascript");
+                        #[cfg(windows)]
+                        assert_eq!(cmd.get_program(), "powershell.exe");
+                        assert!(cmd.get_args().count() > 0);
+                        Ok(std::process::Output {
+                            status: std::process::ExitStatus::from_raw(status),
+                            stdout: bytes,
+                            stderr: vec![],
+                        })
+                    },
+                    |_| panic!("picker must not open files"),
+                )
+                .unwrap();
+            assert_eq!(res[0], m.root.to_string_lossy());
+            assert_eq!(&m.root, if selected { &target } else { &tmp.0 });
+        }
+        assert_eq!(m.root, target);
+        m.dispatch(
+            "pick",
+            &[],
+            |_| Err(io::ErrorKind::NotFound.into()),
+            |_| unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(m.root, target);
+    }
+
+    #[test]
+    fn desktop_open_receives_only_the_verified_entry_or_job_directory() {
+        let temp = Temp::new();
+        let id = String::from("sh-1-example.org");
+        let dir = temp.0.join(&id);
+        let site = dir.join("site");
+        fs::create_dir_all(site.join("nested")).unwrap();
+        fs::write(dir.join("info.txt"), "example.org\noffline\n1").unwrap();
+        fs::write(dir.join("result.txt"), "done").unwrap();
+        fs::write(dir.join("report.json"), r#"{"results":[{"status":200}]}"#).unwrap();
+        for name in ["nested/index.html", "b.htm", "index.html"] {
+            fs::write(site.join(name), "<h1>OK</h1>").unwrap();
+        }
+        let mut m = Manager {
+            root: temp.0.clone(),
+            job: None,
+        };
+        let ids = [id];
+        for (action, expected) in [
+            ("folder", dir.clone()),
+            ("preview", site.join("index.html")),
+        ] {
+            let mut launched = false;
+            m.dispatch(
+                action,
+                &ids,
+                |_| unreachable!(),
+                |cmd| {
+                    let args: Vec<_> = cmd.get_args().collect();
+                    assert_eq!(args, [expected.as_os_str()]);
+                    launched = true;
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert!(launched);
+        }
+        assert_eq!(
+            m.dispatch(
+                "preview",
+                &ids,
+                |_| unreachable!(),
+                |_| Err(io::ErrorKind::PermissionDenied.into())
+            ),
+            Err("io".into())
+        );
+        fs::write(dir.join("result.txt"), "cancelled").unwrap();
+        assert_eq!(
+            m.dispatch(
+                "preview",
+                &ids,
+                |_| unreachable!(),
+                |_| panic!("cancelled preview")
+            ),
+            Err("incomplete".into())
+        );
+        fs::remove_dir_all(&site).unwrap();
+        fs::write(&site, "not a directory").unwrap();
+        assert!(scan(&site, false, &mut Stats::default()).is_err());
+        assert_eq!(
+            m.dispatch("folder", &ids, |_| unreachable!(), |_| unreachable!()),
+            Err("io".into())
+        );
+    }
+
+    #[test]
+    fn competing_exporters_cannot_erase_a_zip_or_share_staging() {
+        let tmp = Temp::new();
+        let root = &tmp.0;
+        let stage = root.join(".exporting.zip");
+        let output = root.join("site.zip");
+        assert_eq!(
+            create_zip(root, |temp| {
+                fs::write(temp, "partial").unwrap();
+                assert_eq!(
+                    create_zip(root, |_| panic!("concurrent write")),
+                    Err("exists".into())
+                );
+                assert_eq!(fs::read(temp).unwrap(), b"partial");
+                false
+            }),
+            Err("zip".into())
+        );
+        assert!(!stage.exists());
+        assert!(!output.exists());
+        assert_eq!(
+            create_zip(root, |temp| {
+                fs::write(temp, b"invalid").unwrap();
+                true
+            }),
+            Err("zip".into())
+        );
+        assert!(!stage.exists());
+        assert!(!output.exists());
+        assert_eq!(
+            create_zip(&root.join("missing"), |_| unreachable!()),
+            Err("zip".into())
+        );
+
+        fs::create_dir(root.join("site")).unwrap();
+        fs::write(root.join("site/index.html"), "ok").unwrap();
+        zip(root, 1).unwrap();
+        let archive = fs::read(&output).unwrap();
+        fs::remove_file(&output).unwrap();
+        assert_eq!(
+            create_zip(root, |temp| {
+                fs::write(temp, &archive).unwrap();
+                fs::write(&output, "another archive").unwrap();
+                true
+            }),
+            Err("exists".into())
+        );
+        assert_eq!(fs::read(&output).unwrap(), b"another archive");
+        assert!(!stage.exists());
+    }
+    #[test]
+    fn bounded_reads_reject_growth_after_the_size_check() {
+        assert_eq!(audit::read_limited(&b"data"[..], 4).unwrap(), "data");
+        assert_eq!(
+            audit::read_limited(&b"new data"[..], 4).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
     }
 }

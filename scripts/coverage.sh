@@ -67,5 +67,7 @@ with (work/'core.lcov').open('w') as out:
 if not total or set(by_file)!=set(Path('native/src').resolve().rglob('*.rs')):
     sys.exit('Missing coverage for a Rust source file')
 print(f'Rust core lines: {hits} / {total} = {100*hits/total:.2f}%')
+if sys.platform == 'darwin' and hits*100 < total*97:
+    sys.exit('Rust core line coverage below 97% on macOS')
 PY
 echo "LCOV report: $work/core.lcov"

@@ -488,3 +488,75 @@ test('ZIP round trip preserves a binary asset and deeply nested portable filenam
   assert.deepEqual(await readFile(join(dir, 'extracted', file)), bytes)
   assert.equal((await readdir(dir)).includes('.exporting.zip'), false)
 })
+
+test('history marks changed files, lost pages and inconsistent audit metadata for review', async (t) => {
+  const { root, ask } = await setup(t)
+  const { site, dir } = await exported(root)
+  const check = async () => (await ask('list')).slice(5, 8)
+  const saved = { pages: 1, files: 1, bytes: 13 }
+  const record = (values) => writeFile(join(dir, 'audit.json'), JSON.stringify(values))
+  await record(saved)
+  assert.deepEqual(await check(), ['done', '1', '1'])
+  for (const pages of [0, -1, 2, null, '1', undefined]) {
+    await record({ ...saved, pages })
+    assert.deepEqual(await check(), ['partial', '1', '1'])
+  }
+  await record(saved)
+  await writeFile(join(site, 'style.css'), 'body{}')
+  assert.deepEqual(await check(), ['partial', '1', '2'])
+  await rm(join(site, 'style.css'))
+  await writeFile(join(site, 'index.html'), '<h1>Changed</h1>')
+  assert.deepEqual(await check(), ['partial', '1', '1'])
+  await rm(join(site, 'index.html'))
+  assert.deepEqual(await check(), ['empty', '0', '0'])
+})
+
+test('the CLI rejects invalid output paths without breaking message boundaries', (t) => {
+  const result = spawnSync(exe, [], {
+    env: { ...process.env, SITEHAKO_DIR: 'bad\tpath', SITEHAKO_ENGINE: exe },
+    input: 'config\nstart\thttps://example.org/\toffline\t1\t1\t0\t1\t0\npoll\n',
+    encoding: 'utf8',
+  })
+  assert.equal(result.status, 0)
+  assert.deepEqual(result.stdout.trim().split(/\r?\n/), ['error\tio', 'error\tio', 'error\tidle'])
+})
+
+test('audit enforces byte limits and does not disclose unrelated request data', async (t) => {
+  const { root, ask } = await setup(t)
+  const { dir, site, id } = await exported(root, 'sh-10-example.org', 'md')
+  const file = join(site, 'guide.md')
+  const report = join(dir, 'report.json')
+  const check = async () => {
+    const [ok, state, raw] = await ask('audit', id)
+    assert.equal(ok, 'ok')
+    assert.doesNotMatch(raw, /private-query|external\.invalid/)
+    return { state, ...JSON.parse(raw) }
+  }
+  await writeFile(file, 'a'.repeat(4 * 1024 * 1024))
+  await writeFile(report, JSON.stringify({results:[{url:'https://external.invalid/?private-query',status:'200'}]}))
+  assert.equal((await check()).state, 'done')
+  await truncate(file, 4 * 1024 * 1024 + 1)
+  const large = await check()
+  assert.equal(large.unchecked, 1)
+  assert.equal(large.state, 'empty')
+  await writeFile(file, '# Content')
+  await truncate(report, 32 * 1024 * 1024 + 1)
+  assert.equal((await check()).state, 'partial')
+  await writeFile(report, '{"results":[{"status":"204"}]}')
+  for (let i = 0; i < 18; i++) await writeFile(join(site, 'blank' + i + '.md'), '\ufeff\n ')
+  const summary = await check()
+  assert.equal(summary.empty, 18)
+  assert.equal(summary.examples.length, 12)
+  assert.equal(new Set(summary.examples).size, 12)
+  assert.equal(summary.state, 'partial')
+})
+
+test('ambiguous shortcut filenames cannot hide external redirects', async (t) => {
+  const { root, ask } = await setup(t)
+  const { site, id } = await exported(root)
+  const redirect = '<!DOCTYPE html><meta http-equiv="refresh" content="0;url=guide#old/index.html">'
+  await writeFile(join(site, 'guide#old.html'), redirect)
+  const [ok, state, details] = await ask('audit', id)
+  assert.deepEqual([ok, state], ['ok', 'partial'])
+  assert.equal(JSON.parse(details).unchecked, 1)
+})

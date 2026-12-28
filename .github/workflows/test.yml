@@ -86,6 +86,11 @@ jobs:
           path: build/SiteHako-check-x64.msix
           if-no-files-found: error
           retention-days: 7
+      - name: Check Rust core and API line coverage
+        if: runner.os == 'macOS'
+        run: |
+          rustup component add llvm-tools-preview
+          npm run coverage
       - name: Verify signed SiteOne and test all export modes
         if: runner.os == 'macOS' && runner.arch == 'ARM64'
         run: |

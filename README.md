@@ -78,7 +78,7 @@ For a submission candidate, supply `STORE_IDENTITY`, `STORE_PUBLISHER` and `STOR
 
 - `npm run test:browser` exercises the standalone demo and a simulated native bridge in Chrome.
 - `SITEHAKO_STRESS=1 npm test` verifies up to 10,000 local HTML files without crawling a remote host.
-- `npm run coverage` uses Bash, Python 3 and matching LLVM tools (set `LLVM_BIN` if needed) to measure Rust core lines, excluding test modules.
+- `npm run coverage` uses Bash, Python 3 and matching LLVM tools (set `LLVM_BIN` if needed) to measure Rust core lines, excluding test modules. On macOS the minimum is 97% of core lines. The subsequent `npm run coverage:api` checks all lines of `ui/api.ts` with Node.js. These reports exclude React views, native webview hosts and platform code compiled only on other systems.
 - `bash scripts/icons.sh` regenerates the packaged icons from the SVG master using librsvg and ImageMagick.
 
 ## Source and licensing

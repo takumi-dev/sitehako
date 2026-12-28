@@ -33,9 +33,13 @@ pub(super) fn bounded(path: &Path, limit: u64) -> io::Result<String> {
     if !m.is_file() || m.len() > limit {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    read_limited(fs::File::open(path)?, limit)
+}
+
+pub(super) fn read_limited(reader: impl Read, limit: u64) -> io::Result<String> {
     let mut text = String::new();
-    fs::File::open(path)?
-        .take(limit + 1)
+    reader
+        .take(limit.saturating_add(1))
         .read_to_string(&mut text)?;
     if text.len() as u64 > limit {
         return Err(io::ErrorKind::InvalidData.into());
@@ -122,17 +126,17 @@ impl Audit {
                 }
             }
         }
-        for (selector, key) in [
-            ("a[href],area[href],link[rel~='stylesheet'][href]", "href"),
+        for (selector, key, asset) in [
+            ("a[href],area[href]", "href", false),
+            ("link[rel~='stylesheet'][href]", "href", true),
             (
                 "img[src],script[src],iframe[src],audio[src],video[src],source[src]",
                 "src",
+                true,
             ),
         ] {
             for node in &doc.select(selector) {
-                let Some(value) = node.attr(key) else {
-                    continue;
-                };
+                let value = node.attr(key).unwrap_or_default();
                 let v = value.trim();
                 if v.is_empty() || v.starts_with('#') {
                     continue;
@@ -143,9 +147,7 @@ impl Audit {
                 };
                 if target.origin() != base.origin() {
                     if target.scheme() == "file"
-                        || (!migration
-                            && matches!(target.scheme(), "https" | "http")
-                            && (key == "src" || node.attr("rel").is_some()))
+                        || (!migration && matches!(target.scheme(), "https" | "http") && asset)
                     {
                         self.unchecked += 1;
                         self.example(relative);
