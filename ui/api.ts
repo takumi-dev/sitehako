@@ -1,0 +1,54 @@
+declare global {
+  interface Window {
+    webkit?: {
+      messageHandlers?: { sitehako?: { postMessage: (args: string[]) => Promise<string[]> } }
+    }
+    __TAURI__?: { core: { invoke: (cmd: string, data: unknown) => Promise<string[]> } }
+  }
+}
+const token = location.hash.slice(1)
+const mac = window.webkit?.messageHandlers?.sitehako
+export const demo = !mac && !window.__TAURI__ && !token
+export async function call(action: string, ...args: string[]): Promise<string[]> {
+  if (window.__TAURI__) return window.__TAURI__.core.invoke('request', { action, args })
+  if (mac) {
+    const [result, ...data] = await mac.postMessage([action, ...args])
+    if (result !== 'ok') throw data[0]
+    return data
+  }
+  if (demo) {
+    if (action === 'config') return ['Downloads/SiteHako', 'true']
+    if (action === 'list') return []
+    throw 'bridge'
+  }
+  const res = await fetch('/request', {
+    method: 'POST',
+    headers: { 'x-session': token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, args }),
+  })
+  if (!res.ok) throw 'bridge'
+  const { value, error } = await res.json()
+  if (error) throw error
+  return value
+}
+
+export function normalized(input: string) {
+  const s = input.trim()
+  if (!s || s.length > 2048 || /[\s\\?#]/.test(s) || !/^https?:\/\/[^/]+/i.test(s)) throw 'url'
+  let u: URL
+  try {
+    u = new URL(s)
+  } catch {
+    throw 'url'
+  }
+  if (u.username || u.password || u.hostname.includes(':')) throw 'url'
+  return u.href
+}
+export function bytes(n: string) {
+  const b = Number(n)
+  return b > 1048576
+    ? (b / 1048576).toFixed(1) + ' MB'
+    : b > 1024
+      ? (b / 1024).toFixed(1) + ' KB'
+      : b + ' B'
+}

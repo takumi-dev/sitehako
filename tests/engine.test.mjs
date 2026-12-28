@@ -1,0 +1,191 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { createServer } from 'node:http'
+import { createInterface } from 'node:readline'
+import { once } from 'node:events'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { mkdtemp, rm, readFile, stat, readdir } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
+
+const exe = resolve(
+  'native/target/debug/sitehako-core' + (process.platform === 'win32' ? '.exe' : ''),
+)
+async function setup(t, engine) {
+  const root = await mkdtemp(join(tmpdir(), 'sitehako test 日本語 '))
+  const child = spawn(exe, [], {
+    env: { ...process.env, SITEHAKO_DIR: root, ...(engine ? { SITEHAKO_ENGINE: engine } : {}) },
+  })
+  const lines = createInterface({ input: child.stdout })
+  t.after(async () => {
+    child.stdin.end()
+    if (child.exitCode === null) await once(child, 'exit')
+    await rm(root, { recursive: true, force: true })
+  })
+  const ask = async (...args) => {
+    const line = once(lines, 'line')
+    child.stdin.write(args.join('\t') + '\n')
+    return (await line)[0].split('\t')
+  }
+  return { root, ask }
+}
+
+test('invalid requests cannot start a job or select a file', async (t) => {
+  const { ask, root } = await setup(t)
+  for (const url of [
+    'file:///a',
+    'http://user:pass@example.org',
+    'https://example.org/?token=x',
+    '--upload',
+    'http://x:99999',
+    'https://bad host/',
+  ]) {
+    assert.deepEqual(await ask('start', url, 'offline', '100', '2', '0', '1', '1'), [
+      'error',
+      'url',
+    ])
+  }
+  for (const action of ['folder', 'zip', 'preview'])
+    assert.deepEqual(await ask(action, '../../outside'), ['error', 'args'])
+  assert.deepEqual(await ask('stop'), ['error', 'idle'])
+  assert.deepEqual(await readdir(root), [])
+})
+
+test(
+  'SiteOne CLI round trip, separate history, ZIP, interruption',
+  { timeout: 90000 },
+  async (t) => {
+    const { ask, root } = await setup(t)
+    const config = await ask('config')
+    if (config[2] !== 'true') {
+      if (process.env.REQUIRE_ENGINE) assert.fail('SiteOne Crawler missing')
+      return t.skip('requires SiteOne Crawler')
+    }
+    const server = createServer((req, res) => {
+      const url = req.url
+      if (url === '/slow/') return
+      if (url === '/robots.txt')
+        return res.writeHead(200, { 'Content-Type': 'text/plain' }).end('User-agent: *\nAllow: /\n')
+      if (url === '/test.css')
+        return res.writeHead(200, { 'Content-Type': 'text/css' }).end('p{color:teal}')
+      if (!['/', '/child/'].includes(url)) return res.writeHead(404).end()
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end(
+        '<!doctype html><html lang="ja"><head><title>Example</title><link rel="stylesheet" href="/test.css"></head><body><main><h1>' +
+          (url === '/' ? '入口ページ' : '子ページ') +
+          '</h1><p>保存用のテスト記事。内容を確認します。</p><a href="/child/">続きを読む</a></main></body></html>',
+      )
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => {
+      server.closeAllConnections()
+      server.close()
+    })
+    const base = 'http://127.0.0.1:' + server.address().port
+    for (const mode of ['offline', 'migrate', 'md']) {
+      const [ok, id] = await ask('start', base + '/', mode, '100', '10', '0', '1', '1')
+      assert.equal(ok, 'ok', id)
+      let row
+      for (let i = 0; i < 200; i++) {
+        await delay(110)
+        row = await ask('poll')
+        if (row[1] !== 'running') break
+      }
+      const folder = join(root, id)
+      const log = await readFile(join(folder, 'engine.log'), 'utf8')
+      assert.equal(row[1], 'done', log.slice(0, 650).replaceAll(root, '[temp]'))
+      const site = join(folder, 'site')
+      const files = await readdir(site, { recursive: true })
+      console.log(mode, files.slice(0, 15))
+      const pages = files.filter((f) => f.endsWith(mode === 'md' ? '.md' : '.html'))
+      const all = (await Promise.all(pages.map((f) => readFile(join(site, f), 'utf8')))).join('\n')
+      assert.match(all, /入口ページ/)
+      assert.match(all, /子ページ/)
+      if (mode !== 'md') assert(files.some((f) => f.endsWith('.css')))
+      if (mode === 'migrate') assert(files.includes(join('child', 'index.html')))
+      assert.deepEqual(await ask('zip', id), ['ok'])
+      assert.deepEqual(await ask('zip', id), ['error', 'exists'])
+      const zip = join(folder, 'site.zip')
+      assert((await stat(zip)).size > 0)
+      const check = spawnSync('tar', ['-tf', zip], { encoding: 'utf8' })
+      if (process.platform !== 'linux') {
+        assert.equal(check.status, 0)
+        assert.doesNotMatch(check.stdout, /engine\.log|info\.txt|report\.json/)
+      }
+    }
+    const slow = ['start', base + '/slow/', 'offline', '10', '0', '0', '1', '0']
+    assert.equal((await ask(...slow))[0], 'ok')
+    assert.deepEqual(await ask(...slow), ['error', 'busy'])
+    assert.equal((await ask('stop'))[1], 'cancelled')
+    const history = await ask('list')
+    assert.equal(history.length, 1 + 4 * 9)
+    assert.equal(history.filter((x) => x === 'done').length, 3)
+  },
+)
+
+test(
+  'offline process fixture covers success, cancellation, failures and ZIP',
+  { timeout: 45000 },
+  async (t) => {
+    const engine = resolve(
+      'native/target/test-fixture' + (process.platform === 'win32' ? '.exe' : ''),
+    )
+    const build = spawnSync('rustc', ['--edition=2021', 'tests/fixture.rs', '-o', engine], {
+      encoding: 'utf8',
+    })
+    assert.equal(build.status, 0, build.stderr)
+    const { ask, root } = await setup(t, engine)
+    for (const [mode, suffix, expected] of [
+      ['offline', 'ok', 'done'],
+      ['migrate', 'ok', 'done'],
+      ['md', 'ok', 'done'],
+      ['offline', 'empty', 'empty'],
+      ['md', 'fail', 'failed'],
+      ['offline', 'slow', 'cancelled'],
+    ]) {
+      const [ok, id] = await ask(
+        'start',
+        'https://example.org/' + suffix,
+        mode,
+        '500',
+        '10',
+        '0',
+        '1',
+        '1',
+      )
+      assert.equal(ok, 'ok', id)
+      let row
+      if (suffix === 'slow') {
+        assert.deepEqual(await ask('start'), ['error', 'busy'])
+        row = await ask('stop')
+      } else {
+        for (let i = 0; i < 100; i++) {
+          row = await ask('poll')
+          if (row[1] !== 'running') break
+          await delay(20)
+        }
+      }
+      assert.equal(row[1], expected)
+      assert.deepEqual(await ask('poll'), ['error', 'idle'])
+      if (expected !== 'done') continue
+      assert.deepEqual(row, ['ok', 'done', '2', '3', '17'])
+      assert.deepEqual(await ask('zip', id), ['ok'])
+      assert.deepEqual(await ask('zip', id), ['error', 'exists'])
+      const zip = join(root, id, 'site.zip')
+      const entries = spawnSync(
+        process.platform === 'linux' ? 'unzip' : 'tar',
+        [process.platform === 'linux' ? '-Z1' : '-tf', zip],
+        { encoding: 'utf8' },
+      )
+      assert.equal(entries.status, 0, entries.stderr)
+      assert.match(entries.stdout, /index\.(md|html)/)
+      assert.doesNotMatch(entries.stdout, /engine\.log|report\.json|config\.txt|info\.txt/)
+    }
+    const list = await ask('list')
+    assert.equal(list.length, 55)
+    assert.equal(list.filter((x) => x === 'done').length, 3)
+    assert.equal(list.filter((x) => x === 'true').length, 3)
+  },
+)

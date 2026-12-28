@@ -1,0 +1,53 @@
+# SiteHako — Save entire websites for offline browsing and static migration
+
+[日本語](README.ja.md) · [SiteOne Crawler](https://github.com/janreges/siteone-crawler) · [MIT](LICENSE)
+
+A desktop front end for site owners, developers and archivists. Paste a starting URL, choose a format and save to a new folder. SiteOne Crawler follows links and exports the content. SiteHako manages the job, keeps the report separate and creates a ZIP of the exported files.
+
+**Development preview.** The native macOS shell and the Tauri desktop target share the same React UI and Rust job manager. The Windows build and the Tauri target still need verification. A working SiteOne Crawler installation is required for live saves.
+
+| Task | Mode | Result |
+| --- | --- | --- |
+| Read a documentation site during travel | Offline browsing | Local HTML with rewritten links and downloaded assets |
+| Move public pages to a static host | Site migration | Export preserving URL structure where possible, such as /guide/ → guide/index.html |
+| Reuse the text of an article | Markdown | Markdown files instead of HTML |
+
+## First save
+
+1. If your build does not include the engine, install [SiteOne Crawler](https://github.com/janreges/siteone-crawler/releases) for your OS and architecture. The CLI options target version 2.5.1. Use a trusted binary on PATH or set SITEHAKO_ENGINE to its absolute path.
+2. Build with the commands below. Start with a public HTTP(S) site you control. Under Options, choose **This page only** for a quick check, then expand the depth.
+3. Select the parent directory and start saving. A new sh-… folder contains the site/ export and separate local logs. The default parent is Downloads/SiteHako. Choose the same parent to view past jobs after a restart.
+4. Check the preview and report.json. ZIP exports only the contents of site/. Upload that content to a static host after testing. An existing site.zip is never intentionally replaced.
+
+## Build and run
+
+Use Node.js 24 or 26, npm, a current stable Rust toolchain and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. On Windows use the MSVC toolchain, WebView2 and the OS tar utility. On macOS use Xcode and its command-line tools.
+
+~~~sh
+npm ci
+npm test
+npm run desktop
+~~~
+
+- **macOS local preview** — Run npm run mac to build build/mac/SiteHako.app with Swift, WebKit and the Rust process. A signed, verified engine can be included at build time. This local ad-hoc build is not a notarized release.
+- **Browser demo** — Run npm run demo and open dist/standalone.html. This file only prepares a shell command from the selected options. Copy it into a fresh directory after reviewing it. It does not launch a crawler.
+- **Local development** — Run npm run dev and open the private loopback URL printed by the server. Keep the URL private. The developer bridge can start a local process and access the selected directory. Stop it with Ctrl+C.
+- **Integration** — npm test runs Rust tests and a separate process fixture. With SiteOne available, it also hosts a two-page loopback fixture for all three modes. Set REQUIRE_ENGINE=1 to treat a missing engine as a failure.
+
+### Verify the macOS preview
+
+On Apple silicon, after installing dependencies, run `bash scripts/verify-mac.sh` with SiteOne on PATH or its 2.5.1 Homebrew archive in the cache. The script checks the cached archive digest before extraction, verifies the executable signature, runs all three export modes against a local fixture and builds the app with the tested engine. A failed verification stops the build.
+
+## Options and limits
+
+The default request budget is 1,000 URLs including assets, two workers and three requests per second. Set the URL cap from 1 to 10,000. Depth can be single-page, 1–5 levels or unlimited within the URL budget. External asset downloads are off by default. Enable them only when permitted. Automatic script cleanup starts enabled for offline viewing and disabled for migration. Check analytics and embeds individually before publishing.
+
+Only archive content you are entitled to copy. The starting URL cannot contain credentials, query strings or fragments. Discovered URLs, reports and logs can contain sensitive data. Inspect exports before sharing. Processing happens on your computer. Opening an exported page may still execute scripts or contact remote hosts.
+
+A completed job has a successful exit and at least one exported page. Counts refer to files already written, not a predicted total. Limits, redirects, robots rules, browser-only rendering and unlinked resources can leave gaps. Login, forms, databases and server code are not reproduced. Interrupted jobs keep partial files. Review engine.log when a job fails.
+
+## Source and licensing
+
+- ui/ contains the bilingual React interface. native/ implements the CLI adapter, history, preview selection and ZIP export.
+- src-tauri/ contains the cross-platform host. scripts/Mac.swift is the alternate macOS preview host.
+- The application's code is MIT licensed. See [third-party notices](notices/) for React, React DOM, Scheduler and SiteOne Crawler. Check all transitive and bundled software notices before redistributing a binary.

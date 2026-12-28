@@ -1,0 +1,564 @@
+//! Shared local job manager. The webview never supplies a program path or CLI flags.
+#![forbid(unsafe_code)]
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
+};
+type Reply = Result<Vec<String>, String>;
+fn io_err(_: io::Error) -> String {
+    "io".into()
+}
+fn program(p: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut c = Command::new(p);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x08000000);
+    }
+    c.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    c
+}
+fn engine() -> Option<PathBuf> {
+    let name = format!("siteone-crawler{}", env::consts::EXE_SUFFIX);
+    let mut paths = vec![];
+    if let Some(p) = env::var_os("SITEHAKO_ENGINE") {
+        paths.push(PathBuf::from(p));
+    }
+    if let Some(p) = env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_owned))
+    {
+        paths.push(p.join(&name));
+    }
+    #[cfg(target_os = "macos")]
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        paths.push(Path::new(dir).join(&name));
+    }
+    if let Some(s) = env::var_os("PATH") {
+        paths.extend(env::split_paths(&s).map(|p| p.join(&name)));
+    }
+    paths.into_iter().find(|p| p.is_absolute() && p.is_file())
+}
+fn pick() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    let mut c = {
+        let mut c = program("/usr/bin/osascript");
+        c.args(["-e", "POSIX path of (choose folder)"]);
+        c
+    };
+    #[cfg(windows)]
+    let mut c = {
+        let mut c = program("powershell.exe");
+        c.args(["-NoProfile","-STA","-Command","[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; if($d.ShowDialog() -eq 'OK'){$d.SelectedPath}"]);
+        c
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let mut c = {
+        let mut c = program("zenity");
+        c.args(["--file-selection", "--directory"]);
+        c
+    };
+    let output = c.stdout(Stdio::piped()).output().ok()?;
+    let p = PathBuf::from(
+        String::from_utf8(output.stdout)
+            .ok()?
+            .trim_end_matches(['\r', '\n']),
+    );
+    (output.status.success()
+        && p.is_absolute()
+        && p.is_dir()
+        && !p.to_string_lossy().contains(char::is_control))
+    .then_some(p)
+}
+fn show(path: &Path) -> Reply {
+    #[cfg(target_os = "macos")]
+    let mut c = program("/usr/bin/open");
+    #[cfg(windows)]
+    let mut c = program("explorer.exe");
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let mut c = program("xdg-open");
+    c.arg(path).spawn().map_err(io_err)?;
+    Ok(vec![])
+}
+fn zip(root: &Path) -> Reply {
+    let output = root.join("site.zip");
+    if output.exists() {
+        return Err("exists".into());
+    }
+    let temp = root.join(".exporting.zip");
+    if temp.exists() {
+        return Err("exists".into());
+    }
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = program("/usr/bin/ditto");
+        c.args(["-c", "-k", "--norsrc"])
+            .arg(root.join("site"))
+            .arg(&temp);
+        c
+    };
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = program("tar.exe");
+        c.args(["-a", "-cf"])
+            .arg(&temp)
+            .arg("-C")
+            .arg(root.join("site"))
+            .arg(".");
+        c
+    };
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let mut cmd = {
+        let mut c = program("zip");
+        c.current_dir(root.join("site"))
+            .args(["-q", "-r"])
+            .arg(&temp)
+            .arg(".");
+        c
+    };
+    if !cmd.status().map_err(io_err)?.success() {
+        let _ = fs::remove_file(temp);
+        return Err("zip".into());
+    }
+    fs::rename(temp, output).map_err(io_err)?;
+    Ok(vec![])
+}
+fn host(url: &str) -> Result<&str, String> {
+    if url.len() > 2048
+        || url.contains(|c: char| c.is_control() || c.is_whitespace())
+        || url.contains(['\\', '?', '#'])
+    {
+        return Err("url".into());
+    }
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .ok_or("url")?;
+    let authority = rest.split('/').next().unwrap_or("");
+    let domain = if let Some((d, port)) = authority.split_once(':') {
+        if port.parse::<u16>().unwrap_or(0) == 0 {
+            return Err("url".into());
+        }
+        d
+    } else {
+        authority
+    };
+    if domain.len() > 253
+        || domain.split('.').any(|s| {
+            s.is_empty()
+                || s.len() > 63
+                || s.starts_with('-')
+                || s.ends_with('-')
+                || !s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        })
+    {
+        return Err("url".into());
+    }
+    Ok(domain)
+}
+fn flags(input: &[String]) -> Result<Vec<String>, String> {
+    let [url, mode, limit, depth, assets, remove, images] = input else {
+        return Err("args".into());
+    };
+    host(url)?;
+    let num = limit.parse::<usize>().map_err(|_| "args")?;
+    let levels = depth.parse::<usize>().map_err(|_| "args")?;
+    if !(1..=10000).contains(&num)
+        || levels > 10
+        || [assets, remove, images]
+            .iter()
+            .any(|s| !matches!(s.as_str(), "0" | "1"))
+    {
+        return Err("args".into());
+    }
+    let mut a = vec![
+        format!("--url={url}"),
+        format!("--max-visited-urls={num}"),
+        "--workers=2".into(),
+        "--max-reqs-per-sec=3".into(),
+        "--config-file=config.txt".into(),
+        "--no-color".into(),
+        "--no-cache".into(),
+        "--output-text-file=run.txt".into(),
+        "--output-html-report=".into(),
+        "--output-json-file=report.json".into(),
+    ];
+    if levels == 0 {
+        a.push("--single-page".into())
+    } else if levels < 10 {
+        a.push(format!("--max-depth={levels}"))
+    }
+    if assets == "1" {
+        a.push("--allowed-domain-for-external-files=*".into())
+    }
+    if images == "0" {
+        a.push("--disable-images".into())
+    }
+    match mode.as_str() {
+        "offline" | "migrate" => {
+            a.push("--offline-export-dir=site".into());
+            a.push(format!("--offline-export-remove-unwanted-code={remove}"));
+            if mode == "migrate" {
+                a.push("--offline-export-preserve-url-structure".into())
+            }
+        }
+        "md" => a.push("--markdown-export-dir=site".into()),
+        _ => return Err("args".into()),
+    }
+    Ok(a)
+}
+
+#[derive(Default)]
+struct Stats {
+    files: u64,
+    bytes: u64,
+    pages: u64,
+    entry: Option<PathBuf>,
+}
+fn scan(dir: &Path, md: bool, s: &mut Stats) -> io::Result<()> {
+    let mut dirs = vec![dir.to_owned()];
+    while let Some(p) = dirs.pop() {
+        for e in fs::read_dir(p)? {
+            let e = e?;
+            let t = e.file_type()?;
+            if t.is_symlink() {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            if t.is_dir() {
+                dirs.push(e.path());
+                continue;
+            }
+            if !t.is_file() {
+                continue;
+            }
+            s.files += 1;
+            s.bytes += e.metadata()?.len();
+            let file = e.path();
+            let ext = file
+                .extension()
+                .and_then(|v| v.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if (md && ext == "md") || (!md && matches!(ext.as_str(), "html" | "htm")) {
+                s.pages += 1;
+                if s.entry.is_none() || file == dir.join("index.html") {
+                    s.entry = Some(file);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+struct Job {
+    child: Child,
+    dir: PathBuf,
+    md: bool,
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+pub struct Manager {
+    root: PathBuf,
+    job: Option<Job>,
+}
+impl Manager {
+    pub fn new() -> Self {
+        let home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        let root = env::var_os("SITEHAKO_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("Downloads").join("SiteHako"));
+        Self { root, job: None }
+    }
+    fn checked(&self, id: &str) -> Result<PathBuf, String> {
+        if id.is_empty()
+            || id.len() > 128
+            || !id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c))
+            || !id.starts_with("sh-")
+        {
+            return Err("args".into());
+        }
+        let dir = self.root.join(id);
+        for p in [&dir, &dir.join("site"), &dir.join("info.txt")] {
+            if p.symlink_metadata().map_err(io_err)?.is_symlink() {
+                return Err("io".into());
+            }
+        }
+        Ok(dir)
+    }
+    fn start(&mut self, params: &[String]) -> Reply {
+        if self.job.is_some() {
+            return Err("busy".into());
+        }
+        let args = flags(params)?;
+        let exe = engine().ok_or("missing")?;
+        let domain = host(&params[0])?;
+        let label = domain.chars().take(65).collect::<String>();
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| "clock")?
+            .as_millis();
+        let id = format!("sh-{stamp}-{label}");
+        let dir = self.root.join(&id);
+        if !self.root.is_absolute() {
+            return Err("io".into());
+        }
+        fs::create_dir_all(&self.root).map_err(io_err)?;
+        fs::create_dir(&dir).map_err(io_err)?;
+        fs::create_dir(dir.join("site")).map_err(io_err)?;
+        fs::write(dir.join("config.txt"), "").map_err(io_err)?;
+        fs::write(
+            dir.join("info.txt"),
+            format!("{domain}\n{}\n{stamp}", params[1]),
+        )
+        .map_err(io_err)?;
+        let log = fs::File::create(dir.join("engine.log")).map_err(io_err)?;
+        let child = program(exe)
+            .current_dir(&dir)
+            .args(args)
+            .stderr(log.try_clone().map_err(io_err)?)
+            .stdout(log)
+            .spawn()
+            .map_err(|_| "launch")?;
+        self.job = Some(Job {
+            child,
+            dir,
+            md: params[1] == "md",
+        });
+        Ok(vec![id])
+    }
+    fn poll(&mut self, stop: bool) -> Reply {
+        let j = self.job.as_mut().ok_or("idle")?;
+        let mut exit = j.child.try_wait().map_err(io_err)?;
+        let cancelled = stop && exit.is_none();
+        if cancelled {
+            j.child.kill().map_err(io_err)?;
+            exit = Some(j.child.wait().map_err(io_err)?);
+        }
+        let mut stats = Stats::default();
+        let scanned = scan(&j.dir.join("site"), j.md, &mut stats);
+        let state = if let Some(status) = exit {
+            let path = j.dir.join("result.txt");
+            let state = if cancelled {
+                "cancelled"
+            } else if !status.success() || scanned.is_err() {
+                "failed"
+            } else if stats.pages == 0 {
+                "empty"
+            } else {
+                "done"
+            };
+            self.job.take();
+            fs::write(path, state).map_err(io_err)?;
+            state
+        } else {
+            "running"
+        };
+        Ok(vec![
+            state.into(),
+            stats.pages.to_string(),
+            stats.files.to_string(),
+            stats.bytes.to_string(),
+        ])
+    }
+    fn list(&self) -> Reply {
+        let mut rows = vec![];
+        if !self.root.exists() {
+            return Ok(rows);
+        }
+        for item in fs::read_dir(&self.root).map_err(io_err)?.flatten() {
+            let id = item.file_name().to_string_lossy().to_string();
+            let Ok(dir) = self.checked(&id) else { continue };
+            let Ok(info) = fs::read_to_string(dir.join("info.txt")) else {
+                continue;
+            };
+            let fields: Vec<_> = info.lines().collect();
+            let [domain, mode, stamp] = fields.as_slice() else {
+                continue;
+            };
+            if stamp.parse::<u64>().is_err()
+                || !matches!(*mode, "md" | "offline" | "migrate")
+                || host(&format!("https://{domain}")).is_err()
+            {
+                continue;
+            }
+            let status =
+                fs::read_to_string(dir.join("result.txt")).unwrap_or_else(|_| "interrupted".into());
+            let mut stats = Stats::default();
+            if scan(&dir.join("site"), *mode == "md", &mut stats).is_err() {
+                continue;
+            }
+            rows.extend([
+                id,
+                domain.to_string(),
+                mode.to_string(),
+                stamp.to_string(),
+                status,
+                stats.pages.to_string(),
+                stats.files.to_string(),
+                stats.bytes.to_string(),
+                dir.join("site.zip").is_file().to_string(),
+            ]);
+        }
+        Ok(rows)
+    }
+    pub fn request(&mut self, action: &str, args: &[String]) -> Reply {
+        match (action, args) {
+            ("config", []) => Ok(vec![
+                self.root.to_string_lossy().into_owned(),
+                engine().is_some().to_string(),
+            ]),
+            ("pick", []) if self.job.is_none() => {
+                if let Some(p) = pick() {
+                    self.root = p
+                }
+                self.request("config", &[])
+            }
+            ("start", params) => self.start(params),
+            ("poll", []) => self.poll(false),
+            ("stop", []) => self.poll(true),
+            ("list", []) => self.list(),
+            ("folder" | "preview" | "zip", [id]) if self.job.is_none() => {
+                let dir = self.checked(id)?;
+                if action == "folder" {
+                    return show(&dir);
+                }
+                let mut stats = Stats::default();
+                scan(&dir.join("site"), false, &mut stats).map_err(io_err)?;
+                if action == "zip" {
+                    if stats.files == 0 {
+                        return Err("empty".into());
+                    }
+                    return zip(&dir);
+                }
+                show(&stats.entry.ok_or("empty")?)
+            }
+            _ => Err("args".into()),
+        }
+    }
+}
+impl Default for Manager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(mode: &str) -> Vec<String> {
+        [
+            "https://example.org/notes/",
+            mode,
+            "1000",
+            "10",
+            "0",
+            "1",
+            "1",
+        ]
+        .map(String::from)
+        .into()
+    }
+
+    #[test]
+    fn invalid_input_is_not_a_command_line() {
+        for url in [
+            "--upload",
+            "https://a:user@host",
+            "http://",
+            "https://bad host.org",
+            "file:///tmp",
+            "https://a/?key=x",
+            "http://a:0",
+            "http://a:65536",
+            "https://a/#test",
+            "https://bad\\host",
+            "https://bad\nhost",
+        ] {
+            assert!(host(url).is_err(), "{url}");
+        }
+        assert_eq!(host("http://127.0.0.1:3000/").unwrap(), "127.0.0.1");
+        assert_eq!(
+            host("https://example.org/%E8%A8%98%E4%BA%8B").unwrap(),
+            "example.org"
+        );
+        for (i, value) in [
+            (1, "unknown"),
+            (2, "0"),
+            (2, "10001"),
+            (2, "-1"),
+            (3, "11"),
+            (4, "--upload"),
+            (5, "no"),
+            (6, "x"),
+        ] {
+            let mut r = request("offline");
+            r[i] = value.into();
+            assert_eq!(flags(&r), Err("args".into()));
+        }
+    }
+
+    #[test]
+    fn all_mode_and_option_combinations_are_explicit() {
+        for mode in ["offline", "migrate", "md"] {
+            for depth in 0..=10 {
+                for bits in 0..8 {
+                    let mut r = request(mode);
+                    r[3] = depth.to_string();
+                    for i in 0..3 {
+                        r[4 + i] = ((bits >> i) & 1).to_string();
+                    }
+                    let args = flags(&r).unwrap();
+                    let has = |s: &str| args.iter().any(|f| f == s);
+                    assert!(has("--workers=2") && has("--max-reqs-per-sec=3"));
+                    assert!(!has("--upload") && !has("--ignore-robots-txt"));
+                    assert_eq!(has("--offline-export-dir=site"), mode != "md");
+                    assert_eq!(has("--markdown-export-dir=site"), mode == "md");
+                    assert_eq!(
+                        has("--offline-export-preserve-url-structure"),
+                        mode == "migrate"
+                    );
+                    assert_eq!(has("--single-page"), depth == 0);
+                    assert_eq!(
+                        has(&format!("--max-depth={depth}")),
+                        (1..10).contains(&depth)
+                    );
+                    assert_eq!(has("--allowed-domain-for-external-files=*"), bits & 1 != 0);
+                    assert_eq!(has("--disable-images"), bits & 4 == 0);
+                    assert_eq!(
+                        has(&format!("--offline-export-remove-unwanted-code={}", r[5])),
+                        mode != "md"
+                    );
+                }
+            }
+        }
+    }
+    #[test]
+    fn history_cannot_select_an_arbitrary_path() {
+        let m = Manager::new();
+        for id in [
+            "../x",
+            "sh-../x",
+            "/",
+            "sh-..\\x",
+            "sh-1:stream",
+            "sh-1\0",
+            "sh-1\n",
+            "a",
+            "",
+        ] {
+            assert!(m.checked(id).is_err());
+        }
+    }
+}

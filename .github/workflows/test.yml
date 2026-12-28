@@ -1,0 +1,35 @@
+name: Desktop checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run demo
+      - run: cargo fmt --manifest-path native/Cargo.toml --check
+      - run: cargo clippy --manifest-path native/Cargo.toml --locked --all-targets -- -D warnings
+      - run: npm test
+      - run: cargo build --manifest-path src-tauri/Cargo.toml --release
+      - name: Verify signed SiteOne and test all export modes
+        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        run: |
+          mkdir -p "$HOME/Library/Caches/Homebrew"
+          curl --fail --location --retry 3 --proto '=https' \
+            https://github.com/janreges/siteone-crawler/releases/download/v2.5.1/siteone-crawler-v2.5.1-macos-arm64.tar.gz \
+            --output "$HOME/Library/Caches/Homebrew/siteone-crawler--2.5.1.tar.gz"
+          bash scripts/verify-mac.sh
+      - if: runner.os == 'macOS' && runner.arch != 'ARM64'
+        run: npm run mac
