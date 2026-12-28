@@ -8,6 +8,8 @@ $makeappx = Get-ChildItem "$kits/10.*/x64/makeappx.exe" -File |
   Sort-Object { [version]$_.Directory.Parent.Name } -Descending |
   Select-Object -First 1 -ExpandProperty FullName
 if (-not $makeappx) { throw 'Windows 10/11 SDK MakeAppx.exe is required.' }
+node scripts/check-build-paths.mjs src-tauri/target/release/sitehako.exe $env:SITEHAKO_ENGINE
+if ($LASTEXITCODE -ne 0) { throw 'Release binary check failed' }
 $stage = New-Item -ItemType Directory -Path "build/msix-$([guid]::NewGuid())" -Force
 $source = Join-Path $stage.FullName 'payload'
 $unpack = Join-Path $stage.FullName 'unpacked'

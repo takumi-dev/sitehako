@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "dev": "npm run build && cargo build --manifest-path native/Cargo.toml && node scripts/local.mjs",
-    "test": "cargo build --locked --manifest-path native/Cargo.toml && cargo test --locked --manifest-path native/Cargo.toml && node --test tests/engine.test.mjs tests/ui.test.mjs",
+    "test": "cargo build --locked --manifest-path native/Cargo.toml && cargo test --locked --manifest-path native/Cargo.toml && node --test tests/engine.test.mjs tests/ui.test.mjs tests/build-paths.test.mjs",
     "desktop": "npm run build && cargo run --manifest-path src-tauri/Cargo.toml",
     "demo": "npm run build && node scripts/standalone.mjs",
     "mac": "bash scripts/mac.sh",

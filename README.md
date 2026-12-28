@@ -48,7 +48,7 @@ npm run build
 ./scripts/windows-engine.ps1
 $env:REQUIRE_ENGINE = '1'
 npm test
-cargo build --locked --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol
+node scripts/build-release.mjs --tauri
 ./scripts/windows-package.ps1
 ~~~
 

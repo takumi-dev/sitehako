@@ -19,11 +19,7 @@ if [[ -n "$engine" ]]; then
 fi
 
 npm run build
-if [[ "$manifest" == native/* ]]; then
-  cargo build --manifest-path "$manifest" --release --locked
-else
-  cargo build --manifest-path "$manifest" --release --locked --features tauri/custom-protocol
-fi
+node scripts/build-release.mjs "${1:-}"
 node scripts/standalone.mjs
 # Keep a working preview intact if compilation or signing fails.
 mkdir -p "$out" native/target
@@ -44,6 +40,7 @@ if [[ -n "$engine" ]]; then
 else
   echo 'Bundling without SiteOne. Install a verified engine separately.'
 fi
+node scripts/check-build-paths.mjs "$app/MacOS/"*
 cp LICENSE "$app/Resources/"
 cp -R notices "$app/Resources/"
 cat > "$app/Info.plist" <<'PLIST'

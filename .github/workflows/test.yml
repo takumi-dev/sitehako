@@ -63,7 +63,7 @@ jobs:
           SITEHAKO_STRESS: '1'
           SITEHAKO_TEST_DIAGNOSTICS: '1'
           REQUIRE_ENGINE: ${{ runner.os == 'Windows' && '1' || '' }}
-      - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol
+      - run: node scripts/build-release.mjs --tauri
       - name: Test extracted Windows package with WebView2
         if: runner.os == 'Windows'
         shell: pwsh

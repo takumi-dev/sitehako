@@ -1,5 +1,7 @@
 $ErrorActionPreference = 'Stop'
 if (-not $env:SITEHAKO_ENGINE) { throw 'Set SITEHAKO_ENGINE to the verified executable path.' }
+node scripts/check-build-paths.mjs src-tauri/target/release/sitehako.exe $env:SITEHAKO_ENGINE
+if ($LASTEXITCODE -ne 0) { throw 'Release binary check failed' }
 $stage = New-Item -ItemType Directory -Path "build/package-$([guid]::NewGuid())" -Force
 $bundle = New-Item -ItemType Directory -Path (Join-Path $stage.FullName 'SiteHako')
 Copy-Item 'src-tauri/target/release/sitehako.exe' (Join-Path $bundle.FullName 'SiteHako.exe')
