@@ -93,6 +93,7 @@ Windowsのビルド後、Windows 10/11 SDKがある環境で `./scripts/windows-
 
 - `npm run test:browser` でChrome上のデモとテスト用のデスクトップ連携を確認します。
 - `SITEHAKO_STRESS=1 npm test` で最大1万件のローカルHTMLを検査します。Webサイトへの負荷試験は行いません。
+- 実機テストではSiteHakoと同じ端末で `node scripts/qa-site.mjs` を実行します。表示される3つのローカルURLで、画像とCSS付きの2ページの保存、リンク切れの検出、15秒間応答を待つページの中断を試せます。Ctrl+Cまたは30分経過で終了します。
 - `npm run coverage` はBash、Python 3、Rustと同じ版のLLVMツールを使用します。必要に応じて `LLVM_BIN` を設定してください。テスト用モジュールを除いたRustコアの行カバレッジを計測します。 macOSではRustコアの行カバレッジ97%以上を求めます。続いて `npm run coverage:api` で `ui/api.ts` の全行をテストします。Reactの画面、WebViewのホスト、別のOSでのみビルドされるコードは測定範囲に含まれません。
 - `bash scripts/icons.sh` はSVGからアプリとStore向けのアイコンを生成します。librsvgとImageMagickが必要です。
 

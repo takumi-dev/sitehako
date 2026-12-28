@@ -560,3 +560,25 @@ test('ambiguous shortcut filenames cannot hide external redirects', async (t) =>
   assert.deepEqual([ok, state], ['ok', 'partial'])
   assert.equal(JSON.parse(details).unchecked, 1)
 })
+
+test('manual QA site is self-contained with isolated failure and cancellation routes', async () => {
+  const { response } = await import('../scripts/qa-site.mjs')
+  for (const path of ['/', '/child/']) {
+    const [status, type, html] = response(path)
+    assert.equal(status, 200)
+    assert.match(type, /text\/html; charset=utf-8/)
+    for (const [, target] of html.matchAll(/(?:href|src)="([^"]+)"/g)) {
+      assert.match(target, /^\/(?!\/)/)
+      assert.equal(response(target)[0], 200, target)
+    }
+  }
+  assert.match(response('/')[2], /入口ページ/)
+  assert.match(response('/child/')[2], /日本語のテスト記事/)
+  assert.match(response('/dot.svg')[2], /orange/)
+  assert.match(response('/test.css')[2], /teal/)
+  assert.match(response('/broken/')[2], /missing\.html/)
+  assert.equal(response('/missing.html')[0], 404)
+  assert.equal(response('/slow/')[0], 200)
+  assert.equal(response('/robots.txt')[0], 200)
+  assert.equal(response('/../LICENSE')[0], 404)
+})

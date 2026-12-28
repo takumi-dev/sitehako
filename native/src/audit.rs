@@ -188,6 +188,15 @@ fn shortcut(relative: &Path, html: &str) -> Option<PathBuf> {
 }
 
 pub(super) fn verify(dir: &Path, mode: &str, files: &HashSet<PathBuf>) -> io::Result<Audit> {
+    verify_with_reader(dir, mode, files, bounded)
+}
+
+pub(super) fn verify_with_reader(
+    dir: &Path,
+    mode: &str,
+    files: &HashSet<PathBuf>,
+    read_page: impl Fn(&Path, u64) -> io::Result<String>,
+) -> io::Result<Audit> {
     let mut out = Audit::default();
     let root = dir.join("site");
     let md = mode == "md";
@@ -217,7 +226,7 @@ pub(super) fn verify(dir: &Path, mode: &str, files: &HashSet<PathBuf>) -> io::Re
             out.example(relative);
             continue;
         }
-        let text = match bounded(&path, PAGE_LIMIT) {
+        let text = match read_page(&path, PAGE_LIMIT) {
             Ok(t) => t,
             Err(e) if e.kind() == io::ErrorKind::InvalidData => {
                 out.unchecked += 1;

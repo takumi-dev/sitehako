@@ -26,25 +26,34 @@ fn program(p: impl AsRef<std::ffi::OsStr>) -> Command {
     c
 }
 fn engine() -> Option<PathBuf> {
+    engine_candidates(
+        env::var_os("SITEHAKO_ENGINE").map(PathBuf::from),
+        env::current_exe().ok().as_deref(),
+        env::var_os("PATH").as_deref(),
+    )
+    .into_iter()
+    .find(|p| p.is_absolute() && p.is_file())
+}
+
+// Keep discovery independent of the test process's global PATH and executable.
+fn engine_candidates(
+    configured: Option<PathBuf>,
+    current: Option<&Path>,
+    search: Option<&std::ffi::OsStr>,
+) -> Vec<PathBuf> {
     let name = format!("siteone-crawler{}", env::consts::EXE_SUFFIX);
-    let mut paths = vec![];
-    if let Some(p) = env::var_os("SITEHAKO_ENGINE") {
-        paths.push(PathBuf::from(p));
-    }
-    if let Some(p) = env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_owned))
-    {
-        paths.push(p.join(&name));
+    let mut paths: Vec<_> = configured.into_iter().collect();
+    if let Some(parent) = current.and_then(Path::parent) {
+        paths.push(parent.join(&name));
     }
     #[cfg(target_os = "macos")]
     for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
         paths.push(Path::new(dir).join(&name));
     }
-    if let Some(s) = env::var_os("PATH") {
-        paths.extend(env::split_paths(&s).map(|p| p.join(&name)));
+    if let Some(s) = search {
+        paths.extend(env::split_paths(s).map(|p| p.join(&name)));
     }
-    paths.into_iter().find(|p| p.is_absolute() && p.is_file())
+    paths
 }
 fn pick(run: impl FnOnce(&mut Command) -> io::Result<std::process::Output>) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
@@ -168,17 +177,25 @@ fn create_zip(root: &Path, compress: impl FnOnce(&Path) -> bool) -> Reply {
 // Only test a newly created archive. No files are extracted by this command.
 #[cfg(not(windows))]
 fn zip_integrity(path: &Path) -> bool {
-    program(if cfg!(target_os = "macos") {
+    archive_check_command(env::consts::OS, path)
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[cfg(not(windows))]
+fn archive_check_command(os: &str, path: &Path) -> Command {
+    let tool = if os == "macos" {
         "/usr/bin/unzip"
     } else {
         "unzip"
-    })
-    .env_remove("UNZIP")
-    .env_remove("UNZIPOPT")
-    .arg("-tqq")
-    .arg(path)
-    .status()
-    .is_ok_and(|status| status.success())
+    };
+    let mut check = program(tool);
+    check
+        .env_remove("UNZIP")
+        .env_remove("UNZIPOPT")
+        .arg("-tqq")
+        .arg(path);
+    check
 }
 
 fn publish_zip(temp: &Path, output: &Path) -> io::Result<()> {
@@ -365,6 +382,15 @@ fn result(dir: &Path) -> String {
         .unwrap_or_else(|| "interrupted".into())
 }
 
+fn job_identity(domain: &str, now: SystemTime) -> Result<(String, u128), &'static str> {
+    let label = domain.chars().take(65).collect::<String>();
+    let stamp = now
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "clock")?
+        .as_millis();
+    Ok((format!("sh-{stamp}-{label}"), stamp))
+}
+
 struct Job {
     child: Child,
     dir: PathBuf,
@@ -419,12 +445,7 @@ impl Manager {
         let args = flags(params)?;
         let exe = engine().ok_or("missing")?;
         let domain = host(&params[0])?;
-        let label = domain.chars().take(65).collect::<String>();
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| "clock")?
-            .as_millis();
-        let id = format!("sh-{stamp}-{label}");
+        let (id, stamp) = job_identity(domain, SystemTime::now())?;
         let dir = self.root.join(&id);
         if !self.root.is_absolute() || self.root.to_string_lossy().contains(char::is_control) {
             return Err("io".into());
@@ -1078,5 +1099,82 @@ mod export_tests {
             audit::read_limited(&b"new data"[..], 4).unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
+    }
+
+    #[test]
+    fn discovery_handles_missing_process_information_and_preserves_priority() {
+        let tmp = Temp::new();
+        let configured = tmp.0.join("explicit");
+        let app = tmp.0.join("App").join("SiteHako");
+        let dirs = [tmp.0.join("first folder"), tmp.0.join("second")];
+        let search = env::join_paths(&dirs).unwrap();
+        let name = format!("siteone-crawler{}", env::consts::EXE_SUFFIX);
+        let fallbacks = engine_candidates(None, None, None);
+        let mut expected = vec![configured.clone(), tmp.0.join("App").join(&name)];
+        expected.extend(fallbacks.clone());
+        expected.extend(dirs.iter().map(|d| d.join(&name)));
+        assert_eq!(
+            engine_candidates(Some(configured.clone()), Some(&app), Some(&search)),
+            expected
+        );
+        assert_eq!(
+            engine_candidates(None, Some(&app), None),
+            expected[1..2 + fallbacks.len()]
+        );
+        assert_eq!(engine_candidates(None, None, Some(&search)), expected[2..]);
+        assert_eq!(
+            engine_candidates(Some(configured), None, None),
+            [&expected[..1], &fallbacks[..]].concat()
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn archive_checker_keeps_paths_literal_and_disables_environment_options() {
+        let path = Path::new("/sample folder/日本語 [1].zip");
+        for (os, expected) in [("macos", "/usr/bin/unzip"), ("linux", "unzip")] {
+            let check = archive_check_command(os, path);
+            assert_eq!(check.get_program(), expected);
+            let args: Vec<_> = check.get_args().collect();
+            assert_eq!(args, [std::ffi::OsStr::new("-tqq"), path.as_os_str()]);
+            for key in ["UNZIP", "UNZIPOPT"] {
+                assert!(check.get_envs().any(|(k, v)| k == key && v.is_none()));
+            }
+        }
+    }
+
+    #[test]
+    fn job_identity_rejects_time_before_epoch_and_bounds_long_labels() {
+        use std::time::Duration;
+        assert_eq!(
+            job_identity("example.org", UNIX_EPOCH - Duration::from_secs(1)),
+            Err("clock")
+        );
+        assert_eq!(
+            job_identity("example.org", UNIX_EPOCH).unwrap(),
+            ("sh-0-example.org".into(), 0)
+        );
+        let domain = format!("{}.example.org", "a".repeat(63));
+        let (id, stamp) =
+            job_identity(&domain, UNIX_EPOCH + Duration::from_micros(1234567)).unwrap();
+        assert_eq!(stamp, 1234);
+        assert_eq!(id, format!("sh-1234-{}.e", "a".repeat(63)));
+    }
+
+    #[test]
+    fn audit_propagates_disappearance_between_metadata_and_read() {
+        let tmp = Temp::new();
+        let site = tmp.0.join("site");
+        fs::create_dir(&site).unwrap();
+        let path = site.join("index.html");
+        fs::write(&path, "<h1>Before</h1>").unwrap();
+        let files = HashSet::from([PathBuf::from("index.html")]);
+        let result = audit::verify_with_reader(&tmp.0, "offline", &files, |file, limit| {
+            assert_eq!(file, path);
+            fs::remove_file(file)?;
+            audit::bounded(file, limit)
+        });
+        assert_eq!(result.err().unwrap().kind(), io::ErrorKind::NotFound);
+        assert!(!site.join("site.zip").exists());
     }
 }
