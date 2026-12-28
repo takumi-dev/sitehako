@@ -702,6 +702,13 @@ article p {
   color: #16613e;
   background: #edf9f1;
 }
+.zip-result button {
+  margin-top: 12px;
+  padding: 0 16px;
+  gap: 8px;
+  border-color: #80b09a;
+  font-size: 14px;
+}
 .zip-result small {
   display: block;
   margin-top: 5px;

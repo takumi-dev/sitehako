@@ -18,7 +18,7 @@ A desktop front end for site owners, developers and archivists. Paste a starting
 2. Build with the commands below. Start with a public HTTP(S) site you control. Under Options, choose **This page only** for a quick check, then expand the depth.
 3. Select the parent directory and start saving. A new sh-… folder contains the site/ export and separate local logs. The default parent is Downloads/SiteHako. Choose the same parent to view past jobs after a restart.
 4. Choose **Show saved files** to open the exported pages and assets directly.
-5. Choose **Export ZIP** to package the contents of site/. A confirmation shows the saved path on the same screen. Use **Show ZIP in folder** here or in **Saved sites** to select site.zip in Finder or File Explorer. An existing archive is never overwritten.
+5. Choose **Export ZIP** to package the contents of site/. A confirmation shows the saved path on the same screen. Use **Show ZIP in folder** in the confirmation or in **Saved sites** to select site.zip in Finder or File Explorer. An existing archive is never overwritten.
 
 **Detailed log** shows up to 300 recent requests, newest first. It refreshes during a save and remains available afterward. Select **Errors only** to find timeouts and HTTP errors. The viewer reads the last 256 KiB of each log and omits query strings. The original logs remain on disk.
 

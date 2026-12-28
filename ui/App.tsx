@@ -228,7 +228,7 @@ function App() {
     </button>
   )
   function output(id: string, kind: string, hasZip = false) {
-    const ready = hasZip || createdZip === id
+    const created = createdZip === id
     const separator = config[0]?.includes('\\') ? '\\' : '/'
     const path = [config[0]?.replace(/[\\/]+$/, ''), id, 'site.zip'].join(separator)
     const take = (act: string) =>
@@ -248,6 +248,12 @@ function App() {
           setZipping('')
         }
       })
+    const revealZip = (
+      <button type="button" disabled={busy} onClick={() => take('reveal-zip')}>
+        <Icon name="folder" size={18} />
+        {t('ZIPの保存場所を開く', 'Show ZIP in folder')}
+      </button>
+    )
     return (
       <>
         {preview === id && (
@@ -276,16 +282,20 @@ function App() {
             </button>
           )}
           {filesButton(id)}
-          <button disabled={busy} onClick={() => take(ready ? 'reveal-zip' : 'zip')}>
-            {ready ? t('ZIPの場所を開く', 'Show ZIP in folder') :
-              zipping === id ? t('ZIPを作成中…', 'Creating ZIP…') : t('ZIPを作成', 'Export ZIP')}
-          </button>
+          {!created && (hasZip ? revealZip : (
+            <button disabled={busy} onClick={() => take('zip')}>
+              {zipping === id ? t('ZIPを作成中…', 'Creating ZIP…') : t('ZIPを作成', 'Export ZIP')}
+            </button>
+          ))}
           {logButton(id)}
         </div>
-        {createdZip === id && (
-          <div ref={zipNotice} role="status" className="zip-result">
-            <strong>{t('ZIPを作成しました', 'ZIP created')}</strong>
-            <small>{t('保存先', 'Saved to')}　{path}</small>
+        {created && (
+          <div ref={zipNotice} className="zip-result">
+            <div role="status">
+              <strong>{t('ZIPを作成しました', 'ZIP created')}</strong>
+              <small>{t('保存先', 'Saved to')}　{path}</small>
+            </div>
+            {revealZip}
           </div>
         )}
       </>
