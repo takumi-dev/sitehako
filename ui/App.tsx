@@ -19,7 +19,7 @@ function App() {
   const [config, setConfig] = useState<string[]>([])
   const [limit, setLimit] = useState('1000')
   const [depth, setDepth] = useState('10')
-  const [assets, setAssets] = useState(false)
+  const [assets, setAssets] = useState(true)
   const [images, setImages] = useState(true)
   const [clean, setClean] = useState(true)
   const [advanced, setAdvanced] = useState(false)

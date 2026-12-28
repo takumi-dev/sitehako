@@ -61,7 +61,7 @@ The first script verifies the upstream SiteOne archive against its release SHA-2
 
 ## Options and limits
 
-The page limit ranges from 1 to 10,000 and defaults to 1,000. Images, scripts, stylesheets and fonts have no effect on that limit. A single page can still request many assets. SiteHako uses two workers and up to three requests per second. Depth can be single-page, 1–5 levels or unlimited within the page budget. External asset downloads are off by default. Enable them only when permitted. Automatic script cleanup starts enabled for offline viewing and disabled for migration. Check analytics and embeds individually before publishing.
+The page limit ranges from 1 to 10,000 and defaults to 1,000. Images, scripts, stylesheets and fonts have no effect on that limit. A single page can still request many assets. SiteHako uses two workers and up to three requests per second. Depth can be single-page, 1–5 levels or unlimited within the page budget. Automatic script cleanup starts enabled for offline viewing and disabled for migration. Check analytics and embeds individually before publishing.
 
 Only archive content you are entitled to copy. The starting URL cannot contain credentials, query strings or fragments. Discovered URLs, reports and logs can contain sensitive data. Inspect exports before sharing. Processing happens on your computer. Opening an exported page may still execute scripts or contact remote hosts.
 
@@ -71,7 +71,7 @@ For multi-page saves SiteHako first discovers pages with assets disabled, then f
 
 Progress shows elapsed time and processed requests out of those currently known for each phase. Counts restart between phases and the total can grow as more assets appear. Final counts reflect exported files. The image count covers nonempty files with recognized image extensions.
 
-For images hosted on a CDN, enable **Fetch assets from other domains** only if authorized. This option also includes other assets such as scripts. JavaScript-generated images may be unavailable offline. Test key pages offline and keep an independent backup before migration.
+**Fetch assets from other domains** is on by default and includes CDN images and external scripts. Turn it off in Options before saving if you do not have permission to download those assets. JavaScript-generated images may be unavailable offline. Test key pages offline and keep an independent backup before migration.
 
 Counts refer to files already written, not a predicted total. Limits, redirects, robots rules, browser-only rendering and unlinked resources can leave gaps. Login, forms, databases and server code are not reproduced. Interrupted jobs keep partial files. Check discovery.log or engine.log when a job fails.
 
