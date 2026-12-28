@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Art, Icon } from './Graphics'
 import { bytes, call, normalized, demo } from './api'
+import { recipe as commandRecipe } from './recipe'
 import './style.css'
 
 type Mode = 'offline' | 'migrate' | 'md'
@@ -27,8 +28,16 @@ function App() {
   const [preview, setPreview] = useState('')
   const [job, setJob] = useState('')
   const [stats, setStats] = useState(['idle', '0', '0', '0'])
-  const [status, pages, files, size, imageCount = '0', visited = '0', remoteImages] = stats
-  const atLimit = Number(visited) >= Number(limit)
+  const [status, pages, files, size, imageCount = '0', visited = '0', remoteImages,
+    phase, known = '0', selected = '0'] = stats
+  const atLimit = depth !== '0' && Number(pages) >= Number(limit)
+  const [elapsed, setElapsed] = useState(0)
+  const started = useRef(0)
+  const phaseName = phase === 'discover'
+    ? t('ページを探しています', 'Finding pages')
+    : phase === 'write'
+      ? t('ファイルを書き出しています', 'Writing files')
+      : t('ページと素材を取得しています', 'Fetching pages and assets')
   const nextLimit = Math.min(10000, Math.max(1000, Number(limit) * 2))
   const showRemoteHint = images && !assets && remoteImages === 'true'
   const working = status === 'running'
@@ -126,6 +135,11 @@ function App() {
     localStorage.language = en ? 'en' : 'ja'
   }, [en])
   useEffect(() => {
+    if (!working) return
+    const id = setInterval(() => setElapsed(Math.floor((performance.now() - started.current) / 1000)), 1000)
+    return () => clearInterval(id)
+  }, [working])
+  useEffect(() => {
     if (!working || busy) return
     let off = false
     const id = setTimeout(
@@ -140,7 +154,7 @@ function App() {
               setStats(['interrupted', '0', '0', '0'])
             }
           }),
-      850,
+      350,
     )
     return () => {
       off = true
@@ -158,14 +172,7 @@ function App() {
       }
       const address = normalized(url)
       if (demo) {
-        const options = [
-          '--url=' + address,
-          '--max-visited-urls=' + Number(budget),
-          '--workers=2',
-          '--max-reqs-per-sec=3',
-        ]
-        if (depth === '0') options.push('--single-page')
-        else if (depth !== '10') options.push('--max-depth=' + depth)
+        const options: string[] = []
         if (assets) options.push('--allowed-domain-for-external-files=*')
         if (!images) options.push('--disable-images')
         if (mode === 'md') options.push('--markdown-export-dir=site')
@@ -176,9 +183,7 @@ function App() {
           )
           if (mode === 'migrate') options.push('--offline-export-preserve-url-structure')
         }
-        setRecipe(
-          'siteone-crawler ' + options.map((x) => "'" + x.replaceAll("'", '%27') + "'").join(' '),
-        )
+        setRecipe(commandRecipe(address, Number(budget), depth, options))
         return
       }
       const [id] = await call(
@@ -194,7 +199,10 @@ function App() {
       setPreview('')
       setLimit(budget)
       setJob(id)
-      setStats(['running', '0', '0', '0'])
+      started.current = performance.now()
+      setElapsed(0)
+      const single = depth === '0' || Number(budget) === 1
+      setStats(['running', '0', '0', '0', '0', '0', 'false', single ? 'fetch' : 'discover', '0', single ? '1' : '0'])
       setView('job')
       setAdvanced(false)
     })
@@ -379,7 +387,7 @@ function App() {
               {advanced && (
                 <section className="options" id="options">
                   <label>
-                    {t('最大取得URL数（画像等を含む）', 'URL limit including assets')}
+                    {t('最大取得ページ数', 'Page limit')}
                     <input
                       type="number"
                       required
@@ -418,25 +426,12 @@ function App() {
                     />
                     {t('外部ドメインの素材も取得する', 'Fetch assets from other domains')}
                   </label>
-                  {images && Number(limit) > 0 && Number(limit) < 1000 && (
-                    <div className="limit-tip">
-                      <p>
-                        {t(
-                          '画像やCSSも1件ずつ数えます。上限に達すると、残りの画像は保存されません。',
-                          'Each image and stylesheet counts toward the limit. Remaining images will be skipped once it is reached.',
-                        )}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLimit('1000')
-                          setRecipe('')
-                        }}
-                      >
-                        {t('1,000件に変更', 'Set limit to 1,000')}
-                      </button>
-                    </div>
-                  )}
+                  <p>
+                    {t(
+                      '画像・CSS・JavaScriptなどの素材はページ数に含まれません。',
+                      'Images, stylesheets, scripts and other assets do not count toward the page limit.',
+                    )}
+                  </p>
                   {mode !== 'md' && (
                     <label>
                       <input
@@ -549,23 +544,47 @@ function App() {
         {view === 'job' && (
           <section className="job">
             <Art />
-            <h1 aria-live="polite">{states[status]}</h1>
+            <h1 aria-live="polite">{working ? phaseName : states[status]}</h1>
             <p>
               {new URL(url).hostname} · {titles[mode]}
             </p>
-            {working && <progress aria-label={states.running} />}
-            <div className="metrics">
-              <span>
-                {pages} {t('ページ', 'pages')}
-              </span>
-              <span>
-                {files} {t('ファイル', 'files')}
-              </span>
-              {images && mode !== 'md' && (
-                <span>{t('画像', 'Images')} {imageCount}</span>
-              )}
-              <span>{bytes(size)}</span>
-            </div>
+            {working && (
+              <div className="live">
+                <progress
+                  aria-label={phaseName}
+                  max={Number(known) || 1}
+                  value={Number(known) && phase !== 'write' ? Number(visited) : undefined}
+                />
+                <p>
+                  {phase === 'write'
+                    ? t('書き出したファイル', 'Files written') + ' ' + files
+                    : Number(known) > 0
+                      ? t('処理済み', 'Processed') + ' ' + visited + ' / ' + known + t(' 件', '')
+                      : t('応答を待っています', 'Waiting for a response')}
+                  {' · '}{t('経過', 'Elapsed')} {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}
+                </p>
+                <small>
+                  {phase === 'discover'
+                    ? t(`最大${limit}ページ`, `Up to ${limit} pages`)
+                    : t(`対象 ${selected}ページ`, `${selected} selected pages`)}
+                  {phase === 'fetch' && t(' · 素材を含む件数は取得中に増えます', ' · Total includes assets and may grow')}
+                </small>
+              </div>
+            )}
+            {(!working || phase === 'write') && (
+              <div className="metrics">
+                <span>
+                  {pages} {t('ページ', 'pages')}
+                </span>
+                <span>
+                  {files} {t('ファイル', 'files')}
+                </span>
+                {images && mode !== 'md' && (
+                  <span>{t('画像', 'Images')} {imageCount}</span>
+                )}
+                <span>{bytes(size)}</span>
+              </div>
+            )}
             {notice}
             {working ? (
               <button disabled={busy} onClick={() => run(async () => setStats(await call('stop')))}>
@@ -579,8 +598,8 @@ function App() {
                     {atLimit ? (
                       <p>
                         {t(
-                          `画像などを含めて上限の${Number(limit).toLocaleString('en-US')}件に達しました。`,
-                          `Reached the limit of ${Number(limit).toLocaleString('en-US')} URLs including assets.`,
+                          `上限の${Number(limit).toLocaleString('en-US')}ページを保存しました。`,
+                          `Reached the limit of ${Number(limit).toLocaleString('en-US')} pages.`,
                         )}
                       </p>
                     ) : status === 'partial' && !showRemoteHint ? (
@@ -602,8 +621,8 @@ function App() {
                         onClick={() => start(String(nextLimit))}
                       >
                         {t(
-                          `上限を${nextLimit.toLocaleString('en-US')}件に増やして再保存`,
-                          `Save again with a limit of ${nextLimit.toLocaleString('en-US')}`,
+                          `上限を${nextLimit.toLocaleString('en-US')}ページに増やして再保存`,
+                          `Save again with a page limit of ${nextLimit.toLocaleString('en-US')}`,
                         )}
                       </button>
                     )}
@@ -612,8 +631,8 @@ function App() {
                   <>
                     <p>
                       {t(
-                        '保存先の engine.log で詳細を確認できます。',
-                        'See engine.log in the output folder for details.',
+                        '保存先の discovery.log または engine.log で詳細を確認できます。',
+                        'See discovery.log or engine.log in the output folder.',
                       )}
                     </p>
                     <button

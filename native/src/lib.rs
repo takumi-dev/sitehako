@@ -1,6 +1,8 @@
 //! Shared local job manager. The webview never supplies a program path or CLI flags.
 #![forbid(unsafe_code)]
 mod audit;
+mod crawl;
+use crawl::flags;
 use std::{
     collections::HashSet,
     env, fs, io,
@@ -260,58 +262,6 @@ fn host(url: &str) -> Result<&str, String> {
     }
     Ok(domain)
 }
-fn flags(input: &[String]) -> Result<Vec<String>, String> {
-    let [url, mode, limit, depth, assets, remove, images] = input else {
-        return Err("args".into());
-    };
-    host(url)?;
-    let num = limit.parse::<usize>().map_err(|_| "args")?;
-    let levels = depth.parse::<usize>().map_err(|_| "args")?;
-    if !(1..=10000).contains(&num)
-        || levels > 10
-        || [assets, remove, images]
-            .iter()
-            .any(|s| !matches!(s.as_str(), "0" | "1"))
-    {
-        return Err("args".into());
-    }
-    let mut a = vec![
-        format!("--url={url}"),
-        format!("--max-visited-urls={num}"),
-        "--workers=2".into(),
-        "--max-reqs-per-sec=3".into(),
-        "--config-file=config.txt".into(),
-        "--no-color".into(),
-        "--no-cache".into(),
-        "--output-text-file=run.txt".into(),
-        "--output-html-report=".into(),
-        "--output-json-file=report.json".into(),
-    ];
-    if levels == 0 {
-        a.push("--single-page".into())
-    } else if levels < 10 {
-        a.push(format!("--max-depth={levels}"))
-    }
-    if assets == "1" {
-        a.push("--allowed-domain-for-external-files=*".into())
-    }
-    if images == "0" {
-        a.push("--disable-images".into())
-    }
-    match mode.as_str() {
-        "offline" | "migrate" => {
-            a.push("--offline-export-dir=site".into());
-            a.push(format!("--offline-export-remove-unwanted-code={remove}"));
-            if mode == "migrate" {
-                a.push("--offline-export-preserve-url-structure".into())
-            }
-        }
-        "md" => a.push("--markdown-export-dir=site".into()),
-        _ => return Err("args".into()),
-    }
-    Ok(a)
-}
-
 #[derive(Default)]
 struct Stats {
     files: u64,
@@ -414,6 +364,10 @@ fn job_identity(domain: &str, now: SystemTime) -> Result<(String, u128), &'stati
 
 struct Job {
     child: Child,
+    log: fs::File,
+    pending: Option<(PathBuf, crawl::Plan)>,
+    progress: (usize, usize),
+    selected: usize,
     dir: PathBuf,
     mode: String,
 }
@@ -463,7 +417,7 @@ impl Manager {
         if self.job.is_some() {
             return Err("busy".into());
         }
-        let args = flags(params)?;
+        let plan = flags(params)?;
         let exe = engine().ok_or("missing")?;
         let domain = host(&params[0])?;
         let (id, stamp) = job_identity(domain, SystemTime::now())?;
@@ -481,19 +435,22 @@ impl Manager {
             format!("{domain}\n{}\n{stamp}", params[1]),
         )
         .map_err(io_err)?;
-        let log = fs::File::create(dir.join("engine.log")).map_err(io_err)?;
-        let child = program(exe)
-            .current_dir(&dir)
-            .args(args)
-            .stderr(log.try_clone().map_err(io_err)?)
-            .stdout(log)
-            .spawn()
-            .map_err(|_| {
-                let _ = write_new(&dir.join("result.txt"), "failed");
-                "launch"
-            })?;
+        let discover = !plan.discovery.is_empty();
+        let (args, name) = if discover {
+            (&plan.discovery, "discovery.log")
+        } else {
+            (&plan.export, "engine.log")
+        };
+        let (child, log) = crawl::launch(program(&exe), &dir, args, name).map_err(|_| {
+            let _ = write_new(&dir.join("result.txt"), "failed");
+            "launch"
+        })?;
         self.job = Some(Job {
             child,
+            log,
+            pending: discover.then_some((exe, plan)),
+            progress: (0, 0),
+            selected: usize::from(!discover),
             dir,
             mode: params[1].clone(),
         });
@@ -502,20 +459,54 @@ impl Manager {
     fn poll(&mut self, stop: bool) -> Reply {
         let j = self.job.as_mut().ok_or("idle")?;
         let mut exit = j.child.try_wait().map_err(io_err)?;
-        let cancelled = stop && exit.is_none();
-        if cancelled {
+        // A stop received between phases must never launch the export.
+        let cancelled = stop && (exit.is_none() || j.pending.is_some());
+        if stop && exit.is_none() {
             j.child.kill().map_err(io_err)?;
             exit = Some(j.child.wait().map_err(io_err)?);
         }
+        let mut preparation_failed = false;
+        if !stop && exit.is_some_and(|status| status.success()) {
+            if let Some((exe, mut plan)) = j.pending.take() {
+                let next = crawl::seed(&j.dir, &mut plan).and_then(|count| {
+                    j.selected = count;
+                    if count == 0 {
+                        return Ok(None);
+                    }
+                    crawl::launch(program(exe), &j.dir, &plan.export, "engine.log").map(Some)
+                });
+                match next {
+                    Ok(Some((child, log))) => {
+                        j.child = child;
+                        j.log = log;
+                        j.progress = (0, 0);
+                        exit = None;
+                    }
+                    Ok(None) => (),
+                    Err(_) => preparation_failed = true,
+                }
+            }
+        }
         let mut stats = Stats::default();
-        let mut visited = 0;
-        let mut remote_images = false;
         let scanned = scan(&j.dir.join("site"), j.mode == "md", &mut stats);
+        let mut remote_images = false;
+        if let Ok(Some(current)) = crawl::progress(&mut j.log) {
+            j.progress = j.progress.max(current);
+        }
+        let (mut visited, total) = j.progress;
+        let selected = j.selected;
+        let phase = if j.pending.is_some() {
+            "discover"
+        } else if stats.files > 0 {
+            "write"
+        } else {
+            "fetch"
+        };
         let state = if let Some(status) = exit {
             let finished = self.job.take().unwrap();
             let state = if cancelled {
                 "cancelled"
-            } else if !status.success() || scanned.is_err() {
+            } else if preparation_failed || !status.success() || scanned.is_err() {
                 "failed"
             } else {
                 let check =
@@ -535,7 +526,7 @@ impl Manager {
         } else {
             "running"
         };
-        Ok(vec![
+        let mut row = vec![
             state.into(),
             stats.pages.to_string(),
             stats.files.to_string(),
@@ -543,7 +534,11 @@ impl Manager {
             stats.images.to_string(),
             visited.to_string(),
             remote_images.to_string(),
-        ])
+        ];
+        if state == "running" {
+            row.extend([phase.to_owned(), total.to_string(), selected.to_string()]);
+        }
+        Ok(row)
     }
     fn list(&self) -> Reply {
         let mut rows = vec![];
@@ -736,7 +731,8 @@ mod tests {
                     for i in 0..3 {
                         r[4 + i] = ((bits >> i) & 1).to_string();
                     }
-                    let args = flags(&r).unwrap();
+                    let plan = flags(&r).unwrap();
+                    let args = &plan.export;
                     let has = |s: &str| args.iter().any(|f| f == s);
                     assert!(has("--workers=2") && has("--max-reqs-per-sec=3"));
                     assert!(!has("--upload") && !has("--ignore-robots-txt"));
@@ -746,9 +742,14 @@ mod tests {
                         has("--offline-export-preserve-url-structure"),
                         mode == "migrate"
                     );
-                    assert_eq!(has("--single-page"), depth == 0);
+                    assert!(has("--single-page"));
+                    assert!(!has("--max-visited-urls=1000"));
+                    assert_eq!(plan.discovery.is_empty(), depth == 0);
+                    for flag in ["--disable-all-assets", "--max-visited-urls=1000"] {
+                        assert_eq!(plan.discovery.iter().any(|s| s == flag), depth != 0);
+                    }
                     assert_eq!(
-                        has(&format!("--max-depth={depth}")),
+                        plan.discovery.contains(&format!("--max-depth={depth}")),
                         (1..10).contains(&depth)
                     );
                     assert_eq!(has("--allowed-domain-for-external-files=*"), bits & 1 != 0);

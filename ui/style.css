@@ -425,9 +425,21 @@ article p {
   font-weight: 600;
   margin: 25px 0;
 }
-progress {
-  margin-top: 20px;
-  width: min(400px, 100%);
+.live {
+  margin: 22px 0;
+  width: min(480px, 100%);
+  font-variant-numeric: tabular-nums;
+}
+.live progress {
+  width: 100%;
+  accent-color: #e84d0d;
+}
+.live p {
+  margin: 10px 0 4px;
+  font-weight: 600;
+}
+.live small {
+  color: var(--secondary);
 }
 .actions {
   flex-wrap: wrap;
@@ -648,20 +660,10 @@ progress {
   text-align: left;
   font-size: 14px;
 }
-.limit-tip {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.limit-tip button,
 .retry {
   font-size: 14px;
   color: #91350d;
   padding: 0 14px;
-}
-.retry {
   margin-top: 16px;
 }
 .review p {

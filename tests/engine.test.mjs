@@ -94,8 +94,15 @@ test(
       return t.skip('requires SiteOne Crawler')
     }
     const image = await readFile('packaging/windows/Assets/Logo44.png')
+    const requests = []
     const server = createServer((req, res) => {
       const url = req.url
+      requests.push(url)
+      if (url === '/second.png') {
+        return setTimeout(() => res.writeHead(200, { 'Content-Type': 'image/png' }).end(image), 700)
+      }
+      if (url === '/app.js')
+        return res.writeHead(200, { 'Content-Type': 'application/javascript' }).end('void 0')
       if (url === '/slow/') return
       if (url === '/robots.txt')
         return res.writeHead(200, { 'Content-Type': 'text/plain' }).end('User-agent: *\nAllow: /\n')
@@ -108,7 +115,7 @@ test(
       res.end(
         '<!doctype html><html lang="ja"><head><title>Example</title><link rel="stylesheet" href="/test.css"></head><body><main><h1>' +
           (url === '/' ? '入口ページ' : '子ページ') +
-          '</h1><img src="' + (url === '/' ? 'img/photo.png?' : '/img/photo.png?') + '" alt="Photo"><p>保存用のテスト記事。内容を確認します。</p><a href="/child/">続きを読む</a></main></body></html>',
+          '</h1><img src="' + (url === '/' ? 'img/photo.png?' : '/img/photo.png?') + '" alt="Photo"><img src="/second.png" alt="Second"><script src="/app.js"></script><p>保存用のテスト記事。内容を確認します。</p><a href="/child/">続きを読む</a></main></body></html>',
       )
     })
     server.listen(0, '127.0.0.1')
@@ -119,7 +126,7 @@ test(
     })
     const base = 'http://127.0.0.1:' + server.address().port
     for (const mode of ['offline', 'migrate', 'md']) {
-      const [ok, id] = await ask('start', base + '/', mode, '100', '1', '0', '1', '1')
+      const [ok, id] = await ask('start', base + '/', mode, '2', '1', '0', '1', '1')
       assert.equal(ok, 'ok', id)
       let row
       // Hosted runners may stall on the first native launch. Use a real
@@ -131,7 +138,8 @@ test(
         if (row[1] !== 'running') break
       } while (performance.now() < deadline)
       const folder = join(root, id)
-      const log = await readFile(join(folder, 'engine.log'), 'utf8')
+      const log = await readFile(join(folder, 'engine.log'), 'utf8').catch(() =>
+        readFile(join(folder, 'discovery.log'), 'utf8'))
       const summary = await readFile(join(folder, 'audit.json'), 'utf8').catch(() => 'unavailable')
       assert.equal(row[1], 'done', [mode, summary, log.replaceAll(root, '[temp]').slice(-1600)].join('\n'))
       assert.equal(JSON.parse(summary).pages, 2, 'Redirect shortcuts must not count as saved pages')
@@ -177,13 +185,33 @@ test(
       assert.doesNotMatch(exported.join('\n'), /engine\.log|info\.txt|report\.json/)
       assert(exported.some((name) => name.endsWith(mode === 'md' ? '.md' : '.html')))
     }
+    requests.length = 0
+    const [ok, single] = await ask('start', base + '/', 'offline', '1', '10', '0', '1', '1')
+    assert.equal(ok, 'ok')
+    let singleRow
+    let early = false
+    const deadline = performance.now() + 60000
+    do {
+      await delay(100)
+      singleRow = await ask('poll')
+      if (singleRow[1] !== 'running') break
+      if (singleRow[8] === 'fetch' && singleRow[3] === '0' && Number(singleRow[6]) > 0) early = true
+    } while (performance.now() < deadline)
+    assert(early, 'Expected live progress before files appeared')
+    assert(['done', 'partial'].includes(singleRow[1]))
+    assert.equal(singleRow[2], '1')
+    assert(Number(singleRow[5]) >= 2)
+    assert(!requests.includes('/child/'), 'Page limit must prevent fetching the child')
+    const saved = await readdir(join(root, single, 'site'), { recursive: true })
+    for (const ext of ['.css', '.js', '.png']) assert(saved.some(x => x.endsWith(ext)), ext)
+    assert.deepEqual(await ask('zip', single), ['ok'])
     const slow = ['start', base + '/slow/', 'offline', '10', '0', '0', '1', '0']
     assert.equal((await ask(...slow))[0], 'ok')
     assert.deepEqual(await ask(...slow), ['error', 'busy'])
     assert.equal((await ask('stop'))[1], 'cancelled')
     const history = await ask('list')
-    assert.equal(history.length, 1 + 4 * 9)
-    assert.equal(history.filter((x) => x === 'done').length, 3)
+    assert.equal(history.length, 1 + 5 * 9)
+    assert.equal(history.filter((x) => x === 'done').length, singleRow[1] === 'done' ? 4 : 3)
   },
 )
 
@@ -282,6 +310,51 @@ test(
     assert.equal(list.length, 91)
     assert.equal(list.filter((x) => x === 'done').length, 3)
     assert.equal(list.filter((x) => x === 'true').length, 4)
+
+    async function sample(suffix, limit, depth, expected) {
+      const [started, id] = await ask('start', 'https://example.org/' + suffix,
+        'offline', limit, depth, '1', '1', '1')
+      assert.equal(started, 'ok')
+      const updates = []
+      const deadline = performance.now() + 15000
+      while (performance.now() < deadline) {
+        const row = await ask('poll')
+        if (row[1] !== 'running') {
+          assert.equal(row[1], expected)
+          return { updates, row, dir: join(root, id) }
+        }
+        updates.push(row)
+        await delay(30)
+      }
+      assert.fail('Test engine did not finish')
+    }
+    const { updates, row } = await sample('live', '2', '1', 'done')
+    assert.deepEqual(row.slice(2, 4), ['2', '6'])
+    assert.equal(row[5], '2')
+    // Progress arrives while site/ is still empty, before the export is written.
+    for (const [phase, done, total] of [
+      ['discover', '1', '2'], ['fetch', '1', '5'], ['fetch', '4', '7'],
+    ]) {
+      assert(updates.some(r => r[8] === phase && r[3] === '0' && r[6] === done && r[9] === total))
+    }
+    assert(updates.some(r => r[8] === 'write' && r[3] === '6'))
+    for (const [limit, depth] of [['1', '10'], ['300', '0']]) {
+      const { row, dir } = await sample('one', limit, depth, 'done')
+      assert.equal(row[2], '1')
+      assert.equal(row[3], '5')
+      assert.equal(row[5], '2')
+      assert(!(await readdir(dir)).includes('discovery.json'))
+    }
+    const only = await sample('one', '200', '10', 'done')
+    assert.equal(only.row[2], '1')
+    assert((await readdir(only.dir)).includes('discovery.json'))
+    assert(!(await readdir(only.dir)).includes('pages.txt'))
+    await sample('bad-report', '3', '2', 'failed')
+    await sample('no-pages', '3', '2', 'empty')
+    const [, between] = await ask('start', 'https://example.org/live', 'offline', '2', '1', '0', '1', '1')
+    await delay(600)
+    assert.equal((await ask('stop'))[1], 'cancelled')
+    assert(!(await readdir(join(root, between))).includes('engine.log'))
   },
 )
 

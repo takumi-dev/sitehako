@@ -106,3 +106,30 @@ test('development requests preserve arguments and reject incomplete replies', as
   for (response of [new Response('', { status: 403 }), Response.json(null), Response.json({}), Response.json({ value: [1] })])
     await assert.rejects(bridge.call('audit', 'id'), (e) => e === 'bridge')
 })
+
+test('standalone page selection caps HTML only and leaves single-page assets enabled', async (t) => {
+  const { recipe } = await import('../ui/recipe.ts')
+  const { mkdtemp, writeFile, readFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { spawnSync } = await import('node:child_process')
+  const cwd = await mkdtemp(join(tmpdir(), 'recipe-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  const url = 'https://example.org/'
+  for (const [limit, depth] of [[1, '10'], [20, '0']]) {
+    const cmd = recipe(url, limit, depth, [])
+    assert.match(cmd, /--single-page/)
+    assert.doesNotMatch(cmd, /--disable-all-assets|--url-list/)
+  }
+  const cmd = recipe(url, 2, '1', ['--offline-export-dir=site'])
+  const source = cmd.match(/node -e '([^']+)'/)?.[1]
+  assert(source)
+  const results = [
+    [url, 1], [url + 'photo', 4], [url + '#top', 1],
+    ['https://unrelated.example.org/', 1], ['https://www.example.org/child', 1], [url + 'extra', 1],
+  ].map(([url, type]) => ({ url, type, status: '200' }))
+  await writeFile(join(cwd, 'discovery.json'), JSON.stringify({ results }))
+  const child = spawnSync(process.execPath, ['-e', source, url, '2'], { cwd, encoding: 'utf8' })
+  assert.equal(child.status, 0, child.stderr)
+  assert.equal(await readFile(join(cwd, 'pages.txt'), 'utf8'), url + '\nhttps://www.example.org/child')
+})

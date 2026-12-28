@@ -30,7 +30,7 @@ npm run desktop
 ~~~
 
 - **macOS local preview** — Run npm run mac to build build/mac/SiteHako.app with Swift, WebKit and the Rust process. A signed, verified engine can be included at build time. This local ad-hoc build is not a notarized release.
-- **Browser demo** — Run npm run demo and open dist/standalone.html. This file only prepares a shell command from the selected options. Copy it into a fresh directory after reviewing it. It does not launch a crawler.
+- **Browser demo** — Run npm run demo and open dist/standalone.html. The demo generates a POSIX shell command without running it. Use a fresh directory with SiteOne installed. Multi-page commands also require Node.js.
 - **Local development** — Run npm run dev and open the private loopback URL printed by the server. Keep the URL private. The developer bridge can start a local process and access the selected directory. Stop it with Ctrl+C.
 - **Integration** — npm test runs Rust tests and a separate process fixture. With SiteOne available, it also hosts a two-page loopback fixture for all three modes. Set REQUIRE_ENGINE=1 to treat a missing engine as a failure.
 
@@ -56,17 +56,19 @@ The first script verifies the upstream SiteOne archive against its release SHA-2
 
 ## Options and limits
 
-The default request budget is 1,000 URLs including assets, two workers and three requests per second. Set the URL cap from 1 to 10,000. Depth can be single-page, 1–5 levels or unlimited within the URL budget. External asset downloads are off by default. Enable them only when permitted. Automatic script cleanup starts enabled for offline viewing and disabled for migration. Check analytics and embeds individually before publishing.
+The page limit ranges from 1 to 10,000 and defaults to 1,000. Images, scripts, stylesheets and fonts have no effect on that limit. A single page can still request many assets. SiteHako uses two workers and up to three requests per second. Depth can be single-page, 1–5 levels or unlimited within the page budget. External asset downloads are off by default. Enable them only when permitted. Automatic script cleanup starts enabled for offline viewing and disabled for migration. Check analytics and embeds individually before publishing.
 
 Only archive content you are entitled to copy. The starting URL cannot contain credentials, query strings or fragments. Discovered URLs, reports and logs can contain sensitive data. Inspect exports before sharing. Processing happens on your computer. Opening an exported page may still execute scripts or contact remote hosts.
 
 **Saved** and **Partially saved** both support immediate ZIP export, including older saves with broken links, missing reports or request errors. The archive contains the files in `site/`. Logs and reports stay outside it. SiteOne directory shortcuts do not count as content pages. macOS tests archive integrity and Windows compares entry counts, sizes and SHA-256 checksums with the source files.
 
-**Missing images?** Eight pages and 95 distinct images already exceed a 100-URL budget before stylesheets or scripts. Start with 1,000 URLs for image-heavy sites. Page depth limits pages. Assets still count against the URL budget. When the report shows the limit was reached, you can retry with a higher limit in a new folder. The image count covers nonempty files with recognized image extensions.
+For multi-page saves SiteHako first discovers pages with assets disabled, then fetches the selected HTML pages and their resources. This usually requests each page twice. Redirects and errors can reduce the final page count. A limit of one or **This page only** skips discovery.
+
+Progress shows elapsed time and processed requests out of those currently known for each phase. Counts restart between phases and the total can grow as more assets appear. Final counts reflect exported files. The image count covers nonempty files with recognized image extensions.
 
 For images hosted on a CDN, enable **Fetch assets from other domains** only if authorized. This option also includes other assets such as scripts. JavaScript-generated images may be unavailable offline. Test key pages offline and keep an independent backup before migration.
 
-Counts refer to files already written, not a predicted total. Limits, redirects, robots rules, browser-only rendering and unlinked resources can leave gaps. Login, forms, databases and server code are not reproduced. Interrupted jobs keep partial files. Review engine.log when a job fails.
+Counts refer to files already written, not a predicted total. Limits, redirects, robots rules, browser-only rendering and unlinked resources can leave gaps. Login, forms, databases and server code are not reproduced. Interrupted jobs keep partial files. Check discovery.log or engine.log when a job fails.
 
 ## Microsoft Store preparation
 
