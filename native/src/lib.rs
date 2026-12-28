@@ -1,7 +1,10 @@
 //! Shared local job manager. The webview never supplies a program path or CLI flags.
 #![forbid(unsafe_code)]
+mod audit;
 use std::{
+    collections::HashSet,
     env, fs, io,
+    io::Write,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
@@ -86,11 +89,11 @@ fn show(path: &Path) -> Reply {
 }
 fn zip(root: &Path) -> Reply {
     let output = root.join("site.zip");
-    if output.exists() {
+    if output.symlink_metadata().is_ok() {
         return Err("exists".into());
     }
     let temp = root.join(".exporting.zip");
-    if temp.exists() {
+    if temp.symlink_metadata().is_ok() {
         return Err("exists".into());
     }
     #[cfg(target_os = "macos")]
@@ -130,8 +133,38 @@ fn zip(root: &Path) -> Reply {
         let _ = fs::remove_file(temp);
         return Err("zip".into());
     }
-    fs::rename(temp, output).map_err(io_err)?;
+    // Publish without overwriting a ZIP concurrently created by another process.
+    let publish = publish_zip(&temp, &output);
+    let _ = fs::remove_file(temp);
+    publish.map_err(|err| {
+        if err.kind() == io::ErrorKind::AlreadyExists {
+            "exists"
+        } else {
+            "zip"
+        }
+    })?;
     Ok(vec![])
+}
+fn publish_zip(temp: &Path, output: &Path) -> io::Result<()> {
+    let meta = audit::metadata(temp)?;
+    if !meta.is_file() || meta.len() < 22 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    // External drives may not support hard links. create_new still reserves
+    // the final filename exclusively and never truncates another user's file.
+    match fs::hard_link(temp, output) {
+        Ok(()) => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
+        Err(_) => {}
+    }
+    let mut source = fs::File::open(temp)?;
+    let mut dest = fs::File::create_new(output)?;
+    let result = io::copy(&mut source, &mut dest).and_then(|_| dest.sync_all());
+    drop(dest);
+    if result.is_err() {
+        let _ = fs::remove_file(output);
+    }
+    result
 }
 fn host(url: &str) -> Result<&str, String> {
     if url.len() > 2048
@@ -223,46 +256,75 @@ struct Stats {
     files: u64,
     bytes: u64,
     pages: u64,
-    entry: Option<PathBuf>,
+    paths: HashSet<PathBuf>,
 }
 fn scan(dir: &Path, md: bool, s: &mut Stats) -> io::Result<()> {
     let mut dirs = vec![dir.to_owned()];
     while let Some(p) = dirs.pop() {
+        if !audit::metadata(&p)?.is_dir() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         for e in fs::read_dir(p)? {
             let e = e?;
-            let t = e.file_type()?;
-            if t.is_symlink() {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
+            let file = e.path();
+            let t = audit::metadata(&file)?;
             if t.is_dir() {
-                dirs.push(e.path());
-                continue;
-            }
-            if !t.is_file() {
+                dirs.push(file);
                 continue;
             }
             s.files += 1;
-            s.bytes += e.metadata()?.len();
-            let file = e.path();
+            s.bytes += t.len();
+            s.paths.insert(file.strip_prefix(dir).unwrap().to_owned());
             let ext = file
                 .extension()
                 .and_then(|v| v.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            if (md && ext == "md") || (!md && matches!(ext.as_str(), "html" | "htm")) {
+            if t.len() > 0
+                && ((md && ext == "md") || (!md && matches!(ext.as_str(), "html" | "htm")))
+            {
                 s.pages += 1;
-                if s.entry.is_none() || file == dir.join("index.html") {
-                    s.entry = Some(file);
-                }
             }
         }
     }
     Ok(())
 }
+fn write_new(path: &Path, text: &str) -> io::Result<()> {
+    let mut out = fs::File::create_new(path)?;
+    out.write_all(text.as_bytes())?;
+    out.sync_all()
+}
+
+fn info(dir: &Path) -> Option<(String, String, String)> {
+    let text = audit::bounded(&dir.join("info.txt"), 1024).ok()?;
+    let fields: Vec<_> = text.lines().collect();
+    let [domain, mode, stamp] = fields.as_slice() else {
+        return None;
+    };
+    if stamp.parse::<u64>().is_err()
+        || !matches!(*mode, "md" | "offline" | "migrate")
+        || host(&format!("https://{domain}")).ok()? != *domain
+    {
+        return None;
+    }
+    Some((domain.to_string(), mode.to_string(), stamp.to_string()))
+}
+fn result(dir: &Path) -> String {
+    audit::bounded(&dir.join("result.txt"), 32)
+        .ok()
+        .filter(|s| {
+            matches!(
+                s.as_str(),
+                "done" | "empty" | "partial" | "failed" | "cancelled"
+            )
+        })
+        .unwrap_or_else(|| "interrupted".into())
+}
+
 struct Job {
     child: Child,
     dir: PathBuf,
-    md: bool,
+    mode: String,
 }
 impl Drop for Job {
     fn drop(&mut self) {
@@ -294,9 +356,10 @@ impl Manager {
         {
             return Err("args".into());
         }
+        audit::metadata(&self.root).map_err(io_err)?;
         let dir = self.root.join(id);
         for p in [&dir, &dir.join("site"), &dir.join("info.txt")] {
-            if p.symlink_metadata().map_err(io_err)?.is_symlink() {
+            if audit::metadata(p).is_err() {
                 return Err("io".into());
             }
         }
@@ -316,10 +379,11 @@ impl Manager {
             .as_millis();
         let id = format!("sh-{stamp}-{label}");
         let dir = self.root.join(&id);
-        if !self.root.is_absolute() {
+        if !self.root.is_absolute() || self.root.to_string_lossy().contains(char::is_control) {
             return Err("io".into());
         }
         fs::create_dir_all(&self.root).map_err(io_err)?;
+        audit::metadata(&self.root).map_err(io_err)?;
         fs::create_dir(&dir).map_err(io_err)?;
         fs::create_dir(dir.join("site")).map_err(io_err)?;
         fs::write(dir.join("config.txt"), "").map_err(io_err)?;
@@ -335,11 +399,14 @@ impl Manager {
             .stderr(log.try_clone().map_err(io_err)?)
             .stdout(log)
             .spawn()
-            .map_err(|_| "launch")?;
+            .map_err(|_| {
+                let _ = write_new(&dir.join("result.txt"), "failed");
+                "launch"
+            })?;
         self.job = Some(Job {
             child,
             dir,
-            md: params[1] == "md",
+            mode: params[1].clone(),
         });
         Ok(vec![id])
     }
@@ -352,20 +419,25 @@ impl Manager {
             exit = Some(j.child.wait().map_err(io_err)?);
         }
         let mut stats = Stats::default();
-        let scanned = scan(&j.dir.join("site"), j.md, &mut stats);
+        let scanned = scan(&j.dir.join("site"), j.mode == "md", &mut stats);
         let state = if let Some(status) = exit {
-            let path = j.dir.join("result.txt");
+            let finished = self.job.take().unwrap();
             let state = if cancelled {
                 "cancelled"
             } else if !status.success() || scanned.is_err() {
                 "failed"
-            } else if stats.pages == 0 {
-                "empty"
             } else {
-                "done"
+                let check =
+                    audit::verify(&finished.dir, &finished.mode, &stats.paths).map_err(io_err)?;
+                stats.pages = check.pages;
+                let mut summary = check.summary();
+                summary["files"] = stats.files.into();
+                summary["bytes"] = stats.bytes.into();
+                write_new(&finished.dir.join("audit.json"), &summary.to_string())
+                    .map_err(io_err)?;
+                check.state()
             };
-            self.job.take();
-            fs::write(path, state).map_err(io_err)?;
+            write_new(&finished.dir.join("result.txt"), state).map_err(io_err)?;
             state
         } else {
             "running"
@@ -385,24 +457,33 @@ impl Manager {
         for item in fs::read_dir(&self.root).map_err(io_err)?.flatten() {
             let id = item.file_name().to_string_lossy().to_string();
             let Ok(dir) = self.checked(&id) else { continue };
-            let Ok(info) = fs::read_to_string(dir.join("info.txt")) else {
+            let Some((domain, mode, stamp)) = info(&dir) else {
                 continue;
             };
-            let fields: Vec<_> = info.lines().collect();
-            let [domain, mode, stamp] = fields.as_slice() else {
-                continue;
-            };
-            if stamp.parse::<u64>().is_err()
-                || !matches!(*mode, "md" | "offline" | "migrate")
-                || host(&format!("https://{domain}")).is_err()
-            {
+            let mut status = result(&dir);
+            let mut stats = Stats::default();
+            if scan(&dir.join("site"), mode == "md", &mut stats).is_err() {
                 continue;
             }
-            let status =
-                fs::read_to_string(dir.join("result.txt")).unwrap_or_else(|_| "interrupted".into());
-            let mut stats = Stats::default();
-            if scan(&dir.join("site"), *mode == "md", &mut stats).is_err() {
-                continue;
+            if matches!(status.as_str(), "done" | "partial") && stats.pages == 0 {
+                status = "empty".into()
+            }
+            if matches!(status.as_str(), "done" | "partial") {
+                if let Some(saved) = audit::bounded(&dir.join("audit.json"), 65536)
+                    .ok()
+                    .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+                {
+                    stats.pages = stats
+                        .pages
+                        .min(saved["pages"].as_u64().unwrap_or(stats.pages));
+                    if saved["bytes"].as_u64() != Some(stats.bytes)
+                        || saved["files"].as_u64() != Some(stats.files)
+                    {
+                        status = "partial".into()
+                    }
+                } else {
+                    status = "partial".into()
+                }
             }
             rows.extend([
                 id,
@@ -413,7 +494,9 @@ impl Manager {
                 stats.pages.to_string(),
                 stats.files.to_string(),
                 stats.bytes.to_string(),
-                dir.join("site.zip").is_file().to_string(),
+                audit::metadata(&dir.join("site.zip"))
+                    .is_ok_and(|m| m.is_file() && m.len() > 0)
+                    .to_string(),
             ]);
         }
         Ok(rows)
@@ -434,20 +517,34 @@ impl Manager {
             ("poll", []) => self.poll(false),
             ("stop", []) => self.poll(true),
             ("list", []) => self.list(),
-            ("folder" | "preview" | "zip", [id]) if self.job.is_none() => {
+            ("folder" | "preview" | "zip" | "audit", [id]) if self.job.is_none() => {
                 let dir = self.checked(id)?;
                 if action == "folder" {
                     return show(&dir);
                 }
+                let (_, mode, _) = info(&dir).ok_or("args")?;
                 let mut stats = Stats::default();
-                scan(&dir.join("site"), false, &mut stats).map_err(io_err)?;
+                scan(&dir.join("site"), mode == "md", &mut stats).map_err(io_err)?;
+                let check = audit::verify(&dir, &mode, &stats.paths).map_err(io_err)?;
+                if action == "audit" {
+                    return Ok(vec![check.state().into(), check.summary().to_string()]);
+                }
+                if !matches!(result(&dir).as_str(), "done" | "partial") {
+                    return Err("incomplete".into());
+                }
+                if check.pages == 0 {
+                    return Err("empty".into());
+                }
                 if action == "zip" {
-                    if stats.files == 0 {
-                        return Err("empty".into());
+                    if check.state() != "done" {
+                        return Err("incomplete".into());
                     }
                     return zip(&dir);
                 }
-                show(&stats.entry.ok_or("empty")?)
+                if mode == "md" {
+                    return Err("args".into());
+                }
+                show(&check.entry.ok_or("empty")?)
             }
             _ => Err("args".into()),
         }
@@ -565,6 +662,118 @@ mod tests {
             "",
         ] {
             assert!(m.checked(id).is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static SEQUENCE: AtomicU32 = AtomicU32::new(0);
+    struct Temp(PathBuf);
+    impl Temp {
+        fn new() -> Self {
+            let n = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let dir = env::temp_dir().join(format!("sitehako-{}-{n}", std::process::id()));
+            fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    #[test]
+    fn zip_publish_requires_complete_input_and_preserves_a_concurrent_file() {
+        let tmp = Temp::new();
+        let src = tmp.0.join("creating.zip");
+        let output = tmp.0.join("existing.zip");
+        fs::write(&src, b"incomplete").unwrap();
+        assert!(publish_zip(&src, &output).is_err());
+        assert!(!output.exists());
+        fs::write(&src, [0; 128]).unwrap();
+        fs::write(&output, "already here").unwrap();
+        assert_eq!(
+            publish_zip(&src, &output).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(&output).unwrap(), b"already here");
+        assert!(publish_zip(&src, &tmp.0.join("absent/other.zip")).is_err());
+    }
+    #[test]
+    fn relative_roots_and_malformed_arguments_are_rejected() {
+        let mut m = Manager {
+            root: PathBuf::from("relative/path"),
+            job: None,
+        };
+        for name in ["start", "zip", "folder", "preview", "audit", "pick-other"] {
+            assert_eq!(m.request(name, &[]), Err("args".into()))
+        }
+        assert!(Manager::default().request("config", &[]).is_ok());
+    }
+    #[test]
+    fn info_and_results_never_overwrite_existing_files() {
+        let tmp = Temp::new();
+        let path = tmp.0.join("result.txt");
+        write_new(&path, "cancelled").unwrap();
+        assert!(write_new(&path, "done").is_err());
+        assert_eq!(result(&tmp.0), "cancelled");
+        assert!(audit::bounded(&path, 2).is_err());
+        assert!(audit::bounded(&tmp.0, 1024).is_err());
+    }
+    #[test]
+    fn entry_selection_prefers_the_root_and_never_launches_markdown() {
+        let tmp = Temp::new();
+        let id = String::from("sh-1-example.org");
+        let dir = tmp.0.join(&id);
+        let site = dir.join("site");
+        fs::create_dir_all(site.join("guide")).unwrap();
+        for file in ["index.html", "z.htm", "guide/index.html", "article.md"] {
+            fs::write(site.join(file), "content").unwrap()
+        }
+        fs::write(dir.join("report.json"), r#"{"results":[{"status":200}]}"#).unwrap();
+        fs::write(dir.join("info.txt"), "example.org\nmd\n1").unwrap();
+        write_new(&dir.join("result.txt"), "done").unwrap();
+        let mut stats = Stats::default();
+        scan(&site, false, &mut stats).unwrap();
+        let review = audit::verify(&dir, "offline", &stats.paths).unwrap();
+        assert_eq!(review.pages, 3);
+        assert_eq!(review.entry, Some(site.join("index.html")));
+        let mut m = Manager {
+            root: tmp.0.clone(),
+            job: None,
+        };
+        assert_eq!(m.request("preview", &[id]), Err("args".into()));
+    }
+    #[test]
+    fn missing_and_remote_assets_are_distinct_from_external_navigation() {
+        let tmp = Temp::new();
+        let site = tmp.0.join("site");
+        fs::create_dir(&site).unwrap();
+        let path = site.join("index.html");
+        let files = HashSet::from([PathBuf::from("index.html")]);
+        fs::write(
+            tmp.0.join("report.json"),
+            r#"{"results":[{"status":"200"}]}"#,
+        )
+        .unwrap();
+        for (body, missing, unchecked) in [
+            ("<a href=''>home</a>", 0, 0),
+            ("<a href='https://example.org/external'>external</a>", 0, 0),
+            ("<a href='file:///outside.html'>unsafe</a>", 0, 1),
+            ("<a href='http://['>malformed</a>", 0, 1),
+            ("<a href='%FF'>encoding</a>", 0, 1),
+            ("<base href='./'><a href='index.html#part'>local</a>", 0, 0),
+            ("<video src='film.webm'></video>", 1, 0),
+            ("<link rel='stylesheet' href='lost.css'><p>body</p>", 1, 0),
+            ("<img src='https://example.org/picture.png'>", 0, 1),
+        ] {
+            fs::write(&path, body).unwrap();
+            let a = audit::verify(&tmp.0, "offline", &files).unwrap().summary();
+            assert_eq!(a["missing"], missing, "{body}");
+            assert_eq!(a["unchecked"], unchecked, "{body}");
         }
     }
 }

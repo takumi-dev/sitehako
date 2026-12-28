@@ -6,12 +6,22 @@ import { createInterface } from 'node:readline'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { mkdtemp, mkdir, rm, readFile, stat, readdir } from 'node:fs/promises'
+import {
+  mkdtemp,
+  mkdir,
+  rm,
+  readFile,
+  stat,
+  readdir,
+  writeFile,
+  symlink,
+  truncate,
+} from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 
-const exe = resolve(
-  'native/target/debug/sitehako-core' + (process.platform === 'win32' ? '.exe' : ''),
-)
+const exe =
+  process.env.SITEHAKO_TEST_CORE ||
+  resolve('native/target/debug/sitehako-core' + (process.platform === 'win32' ? '.exe' : ''))
 async function extract(folder) {
   await mkdir(join(folder, 'extracted'))
   const [command, args] =
@@ -162,6 +172,10 @@ test(
       ['migrate', 'ok', 'done'],
       ['md', 'ok', 'done'],
       ['offline', 'empty', 'empty'],
+      ['offline', 'zero', 'empty'],
+      ['md', 'blank', 'empty'],
+      ['offline', 'shell', 'empty'],
+      ['migrate', 'broken', 'partial'],
       ['md', 'fail', 'failed'],
       ['offline', 'slow', 'cancelled'],
     ]) {
@@ -189,7 +203,20 @@ test(
       }
       assert.equal(row[1], expected)
       assert.deepEqual(await ask('poll'), ['error', 'idle'])
-      if (expected !== 'done') continue
+      if (expected !== 'done') {
+        assert.equal((await ask('zip', id))[0], 'error')
+        if (expected === 'partial') {
+          const [ok, state, raw] = await ask('audit', id)
+          const audit = JSON.parse(raw)
+          assert.deepEqual(
+            [ok, state, audit.empty, audit.http, audit.missing],
+            ['ok', 'partial', 1, 2, 2],
+          )
+          assert.equal((await readdir(join(root, id))).includes('site.zip'), false)
+        }
+        if (expected === 'empty') assert.equal(row[2], '0')
+        continue
+      }
       assert.deepEqual(row, ['ok', 'done', '2', '3', '17'])
       assert.deepEqual(await ask('zip', id), ['ok'])
       assert.deepEqual(await ask('zip', id), ['error', 'exists'])
@@ -212,8 +239,181 @@ test(
       assert.equal(await readFile(join(folder, 'extracted', '記事', '1.' + ext), 'utf8'), 'fixture')
     }
     const list = await ask('list')
-    assert.equal(list.length, 55)
+    assert.equal(list.length, 91)
     assert.equal(list.filter((x) => x === 'done').length, 3)
     assert.equal(list.filter((x) => x === 'true').length, 3)
+  },
+)
+
+async function exported(root, id = 'sh-10-example.org', mode = 'offline') {
+  const dir = join(root, id)
+  const site = join(dir, 'site')
+  await mkdir(site, { recursive: true })
+  await writeFile(join(dir, 'info.txt'), 'example.org\n' + mode + '\n10')
+  await writeFile(join(dir, 'result.txt'), 'done')
+  await writeFile(join(dir, 'report.json'), JSON.stringify({ results: [{ status: '200' }] }))
+  await writeFile(join(site, 'index.html'), '<h1>Docs</h1>')
+  return { id, dir, site }
+}
+
+test('rechecks the actual export just before preview and ZIP, including legacy saves', async (t) => {
+  const { ask, root } = await setup(t)
+  const { site, id, dir } = await exported(root)
+  assert.equal((await ask('list'))[5], 'partial')
+  assert.equal((await ask('audit', id))[1], 'done')
+  await writeFile(join(site, 'index.html'), '<h1>Site</h1><a href="guide.html">Guide</a>')
+  assert.deepEqual(await ask('zip', id), ['error', 'incomplete'])
+  await writeFile(join(site, 'guide.html'), '<section>Guide</section>')
+  assert.equal((await ask('audit', id))[1], 'done')
+  await writeFile(join(dir, '.exporting.zip'), 'keep')
+  assert.deepEqual(await ask('zip', id), ['error', 'exists'])
+  assert.equal(await readFile(join(dir, '.exporting.zip'), 'utf8'), 'keep')
+  await rm(join(dir, '.exporting.zip'))
+  await writeFile(join(site, 'index.html'), '  ')
+  assert.equal((await ask('audit', id))[1], 'partial')
+  await truncate(join(site, 'guide.html'), 0)
+  for (const action of ['preview', 'zip'])
+    assert.deepEqual(await ask(action, id), ['error', 'empty'])
+  await writeFile(join(dir, 'result.txt'), 'failed')
+  await writeFile(join(site, 'index.html'), 'recovered')
+  assert.deepEqual(await ask('preview', id), ['error', 'incomplete'])
+  assert.deepEqual(await ask('zip', id), ['error', 'incomplete'])
+  assert.deepEqual(await ask('unknown'), ['error', 'args'])
+})
+
+test('checks relative, escaped, Unicode and nested references without fetching anything', async (t) => {
+  const { ask, root } = await setup(t)
+  const { site, id, dir } = await exported(root)
+  const name = '資料 📚.html'
+  await mkdir(join(site, 'nested'))
+  await writeFile(join(site, name), '<h1>Detail</h1>')
+  await writeFile(
+    join(site, 'nested', 'index.html'),
+    '<a href="../' + encodeURIComponent(name) + '?lang=en#anchor">OK</a>',
+  )
+  await writeFile(
+    join(site, 'index.html'),
+    '<h1>Home</h1><img src="a.png"><a href="nested/index.html">nested</a><a href="#top">top</a><a href="https://example.org/">External</a>',
+  )
+  await writeFile(join(site, 'a.png'), 'asset')
+  const inspect = async () => {
+    const [ok, state, data] = await ask('audit', id)
+    assert.equal(ok, 'ok')
+    return { state, ...JSON.parse(data) }
+  }
+  assert.equal((await inspect()).state, 'done')
+  await rm(join(site, name))
+  assert.equal((await inspect()).missing, 1)
+  await writeFile(
+    join(site, 'nested', 'index.html'),
+    '<base href="https://example.com/"><h1>External</h1>',
+  )
+  assert.equal((await inspect()).unchecked, 1)
+  await writeFile(join(site, 'nested', 'index.html'), '<img src="https://example.com/1.png">')
+  assert.equal((await inspect()).unchecked, 1)
+  await writeFile(join(site, 'nested', 'index.html'), '<h2>OK</h2><a href="/a.png">file</a>')
+  assert.equal((await inspect()).missing, 1)
+  await writeFile(join(dir, 'info.txt'), 'example.org\nmigrate\n10')
+  assert.equal((await inspect()).state, 'done')
+  for (const [body, errors, unknown] of [
+    ['{', 0, 1],
+    ['{}', 0, 1],
+    ['{"results":[]}', 0, 1],
+    ['{"results":[{"status":0},{"status":"429"},{"status":302},{}]}', 2, 1],
+  ]) {
+    await writeFile(join(dir, 'report.json'), body)
+    const a = await inspect()
+    assert.deepEqual([a.state, a.http, a.unchecked], ['partial', errors, unknown])
+  }
+  await rm(join(dir, 'report.json'))
+  assert.equal((await inspect()).unchecked, 1)
+  await writeFile(join(site, 'odd.htm'), Buffer.from([255, 254]))
+  await writeFile(join(site, 'large.html'), 'large')
+  await truncate(join(site, 'large.html'), 4 * 1024 * 1024 + 1)
+  assert.equal((await inspect()).unchecked, 3)
+})
+
+test('history ignores malformed entries and normalizes interrupted saves', async (t) => {
+  const { ask, root } = await setup(t)
+  const { dir, id } = await exported(root)
+  for (const info of [
+    '',
+    'a\nmd',
+    'host\tbad\nmd\n3',
+    'example.org\nraw\n3',
+    'example.org\nmd\n-1',
+    'x'.repeat(1025),
+  ]) {
+    await writeFile(join(dir, 'info.txt'), info)
+    assert.deepEqual(await ask('list'), ['ok'])
+    assert.deepEqual(await ask('audit', id), ['error', 'args'])
+  }
+  await writeFile(join(dir, 'info.txt'), 'example.org\noffline\n10')
+  await writeFile(join(dir, 'result.txt'), 'done\tbad')
+  assert.equal((await ask('list'))[5], 'interrupted')
+  await rm(join(dir, 'result.txt'))
+  assert.equal((await ask('list'))[5], 'interrupted')
+  await rm(join(dir, 'site'), { recursive: true })
+  assert.deepEqual(await ask('list'), ['ok'])
+  assert.deepEqual(await ask('zip', id), ['error', 'io'])
+})
+
+test(
+  'rejects symbolic links inside a saved site and in job metadata',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const { ask, root } = await setup(t)
+    const { dir, id, site } = await exported(root)
+    await symlink(join(dir, 'info.txt'), join(site, 'alias.html'))
+    assert.deepEqual(await ask('list'), ['ok'])
+    for (const action of ['audit', 'preview', 'zip'])
+      assert.deepEqual(await ask(action, id), ['error', 'io'])
+    await rm(join(site, 'alias.html'))
+    await rm(join(dir, 'info.txt'))
+    await symlink(join(dir, 'report.json'), join(dir, 'info.txt'))
+    assert.deepEqual(await ask('folder', id), ['error', 'io'])
+  },
+)
+
+test('engine launch failures and unavailable destinations leave no successful job', async (t) => {
+  const bad = join(await mkdtemp(join(tmpdir(), 'engine-')), 'not-executable')
+  t.after(() => rm(resolve(bad, '..'), { recursive: true, force: true }))
+  await writeFile(bad, 'invalid')
+  const { root, ask } = await setup(t, bad)
+  const args = ['start', 'https://example.org/', 'offline', '10', '0', '0', '0', '1']
+  assert.deepEqual(await ask(...args), ['error', 'launch'])
+  assert.equal((await ask('list'))[5], 'failed')
+  await rm(root, { recursive: true })
+  assert.deepEqual(await ask('list'), ['ok'])
+  await writeFile(root, 'occupied')
+  assert.deepEqual(await ask(...args), ['error', 'io'])
+  assert.equal(await readFile(root, 'utf8'), 'occupied')
+})
+
+test(
+  'verify 100, 1,000 and 10,000 linked pages on disk',
+  { skip: !process.env.SITEHAKO_STRESS, timeout: 300000 },
+  async (t) => {
+    const { root, ask } = await setup(t)
+    const { site, id } = await exported(root)
+    let count = 1
+    for (const n of [100, 1000, 10000]) {
+      while (count < n) {
+        const batch = []
+        for (let j = 0; j < 32 && count < n; j++, count++)
+          batch.push(
+            writeFile(
+              join(site, count + '.html'),
+              '<a href="' + (count === 1 ? 'index' : count - 1) + '.html">previous</a>',
+            ),
+          )
+        await Promise.all(batch)
+      }
+      const start = performance.now()
+      const [ok, state, raw] = await ask('audit', id)
+      const data = JSON.parse(raw)
+      assert.deepEqual([ok, state, data.pages, data.missing], ['ok', 'done', n, 0])
+      console.log(n, 'HTML files verified in', Math.round(performance.now() - start), 'ms')
+    }
   },
 )

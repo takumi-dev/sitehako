@@ -3,6 +3,18 @@ on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
+  interface:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run test:browser
   check:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -27,11 +39,16 @@ jobs:
         run: ./scripts/windows-engine.ps1
       - run: cargo fmt --manifest-path native/Cargo.toml --check
       - run: cargo clippy --manifest-path native/Cargo.toml --locked --all-targets -- -D warnings
-      - run: npm test
-        env:
-          REQUIRE_ENGINE: ${{ runner.os == 'Windows' && '1' || '' }}
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol
+      - run: npm test
+        env:
+          SITEHAKO_STRESS: '1'
+          REQUIRE_ENGINE: ${{ runner.os == 'Windows' && '1' || '' }}
+      - name: Validate MSIX with the Windows SDK and launch its extracted executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/windows-msix.ps1
       - name: Test extracted Windows package with WebView2
         if: runner.os == 'Windows'
         shell: pwsh
@@ -40,7 +57,9 @@ jobs:
         if: runner.os == 'Windows' && github.event_name == 'push' && github.event.repository.private
         with:
           name: SiteHako-windows-x64
-          path: build/SiteHako-windows-x64.zip
+          path: |
+            build/SiteHako-windows-x64.zip
+            build/SiteHako-check-x64.msix
           if-no-files-found: error
           retention-days: 7
       - name: Verify signed SiteOne and test all export modes
@@ -51,6 +70,5 @@ jobs:
             https://github.com/janreges/siteone-crawler/releases/download/v2.5.1/siteone-crawler-v2.5.1-macos-arm64.tar.gz \
             --output "$HOME/Library/Caches/Homebrew/siteone-crawler--2.5.1.tar.gz"
           bash scripts/verify-mac.sh
-          SITEHAKO_ENGINE="$PWD/build/mac/SiteHako.app/Contents/MacOS/siteone-crawler" node scripts/smoke.mjs src-tauri/target/release/sitehako
       - if: runner.os == 'macOS' && runner.arch != 'ARM64'
         run: npm run mac

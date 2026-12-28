@@ -2529,6 +2529,12 @@ dependencies = [
 [[package]]
 name = "sitehako-core"
 version = "0.1.0"
+dependencies = [
+ "dom_query",
+ "percent-encoding",
+ "serde_json",
+ "url",
+]
 
 [[package]]
 name = "slab"

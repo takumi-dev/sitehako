@@ -21,7 +21,7 @@ A desktop front end for site owners, developers and archivists. Paste a starting
 
 ## Build and run
 
-Use Node.js 24 or 26, npm, a current stable Rust toolchain and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. On Windows use the MSVC toolchain, WebView2 and Windows PowerShell with .NET. Tests also use PowerShell 7. On macOS use Xcode and its command-line tools.
+Use Node.js 24 or 26, npm, a current stable Rust toolchain and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. On Windows use the MSVC toolchain, WebView2, Windows PowerShell with .NET and PowerShell 7 for testing. On macOS use Xcode and its command-line tools.
 
 ~~~sh
 npm ci
@@ -60,7 +60,24 @@ The default request budget is 1,000 URLs including assets, two workers and three
 
 Only archive content you are entitled to copy. The starting URL cannot contain credentials, query strings or fragments. Discovered URLs, reports and logs can contain sensitive data. Inspect exports before sharing. Processing happens on your computer. Opening an exported page may still execute scripts or contact remote hosts.
 
-A completed job has a successful exit and at least one exported page. Counts refer to files already written, not a predicted total. Limits, redirects, robots rules, browser-only rendering and unlinked resources can leave gaps. Login, forms, databases and server code are not reproduced. Interrupted jobs keep partial files. Review engine.log when a job fails.
+**Saved** requires a successful exit, at least one usable page and no issues detected by the export checks. **Review needed** indicates empty files, unresolved references, request errors or skipped checks. Choose **Check files** to inspect the current copy. ZIP export rechecks the copy and stops if issues remain. Stopped and failed jobs keep their output on disk. A new job always uses a separate folder.
+
+The checker reads UTF-8 HTML or Markdown up to 4 MiB per page and SiteOne 2.5.1 JSON reports up to 32 MiB. It compares common HTML links and asset references against the exported files without network access. It does not evaluate CSS URLs, srcset, Markdown links, remote navigation, scripts or dynamically generated routes. Initial diagnostics are saved alongside the site in `audit.json`. Reports and logs stay out of the ZIP. Test key pages offline and keep an independent backup before migration.
+
+Counts refer to files already written, not a predicted total. Limits, redirects, robots rules, browser-only rendering and unlinked resources can leave gaps. Login, forms, databases and server code are not reproduced. Interrupted jobs keep partial files. Review engine.log when a job fails.
+
+## Microsoft Store preparation
+
+On Windows with the Windows SDK, run `./scripts/windows-msix.ps1` after the Windows build. It uses a preview identity, packs and unpacks an unsigned MSIX with MakeAppx, compares the payload hashes and launches the unpacked executable. This does not install or submit the package. Installed-app testing and certification are separate steps.
+
+For a submission candidate, supply `STORE_IDENTITY`, `STORE_PUBLISHER` and `STORE_PUBLISHER_DISPLAY_NAME` from [Partner Center product identity](https://learn.microsoft.com/windows/apps/publish/view-app-identity-details) as build environment variables. Set `STORE_VERSION` to a four-part version with a nonzero major and a zero revision. Run `./scripts/windows-msix.ps1 -Store`. The desktop application declares `runFullTrust` to run the packaged crawler and write to a user-selected folder.
+
+## Additional checks
+
+- `npm run test:browser` exercises the standalone demo and a simulated native bridge in Chrome.
+- `SITEHAKO_STRESS=1 npm test` verifies up to 10,000 local HTML files without crawling a remote host.
+- `npm run coverage` uses Bash, Python 3 and matching LLVM tools (set `LLVM_BIN` if needed) to measure Rust core lines, excluding test modules.
+- `bash scripts/icons.sh` regenerates the packaged icons from the SVG master using librsvg and ImageMagick.
 
 ## Source and licensing
 

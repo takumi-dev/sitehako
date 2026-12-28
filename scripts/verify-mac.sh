@@ -23,4 +23,6 @@ export SITEHAKO_ENGINE="$engine"
 cargo build --offline --locked --manifest-path native/Cargo.toml
 REQUIRE_ENGINE=1 node --test tests/engine.test.mjs
 bash scripts/mac.sh
+bash scripts/mac.sh --tauri
+node scripts/smoke.mjs build/tauri-mac/SiteHako.app/Contents/MacOS/SiteHako --bundled
 echo 'SiteHako.app ready'

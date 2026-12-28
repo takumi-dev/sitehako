@@ -5,6 +5,8 @@ $bundle = New-Item -ItemType Directory -Path (Join-Path $stage.FullName 'SiteHak
 Copy-Item 'src-tauri/target/release/sitehako.exe' (Join-Path $bundle.FullName 'SiteHako.exe')
 Copy-Item $env:SITEHAKO_ENGINE (Join-Path $bundle.FullName 'siteone-crawler.exe')
 Copy-Item -Path 'LICENSE','README.md','README.ja.md','notices' -Destination $bundle.FullName -Recurse
+node scripts/notices.mjs src-tauri/Cargo.toml x86_64-pc-windows-msvc (Join-Path $bundle.FullName 'notices')
+if ($LASTEXITCODE -ne 0) { throw 'Rust notices incomplete' }
 $archive = Join-Path $stage.FullName 'SiteHako-windows-x64.zip'
 Compress-Archive -Path $bundle.FullName -DestinationPath $archive
 $check = Join-Path $stage.FullName 'check extracted'

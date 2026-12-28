@@ -8,6 +8,25 @@ fn main() {
         thread::sleep(Duration::from_secs(20));
         return;
     }
+    if path.ends_with("/zero") || path.ends_with("/blank") || path.ends_with("/shell") {
+        let body = if path.ends_with("/blank") {
+            "\u{feff}  \n\t"
+        } else if path.ends_with("/shell") {
+            "<html><head><title>Loading</title></head><body><script>void 0</script></body></html>"
+        } else {
+            ""
+        };
+        fs::write(
+            if path.ends_with("/blank") {
+                "site/index.md"
+            } else {
+                "site/index.html"
+            },
+            body,
+        )
+        .unwrap();
+        return;
+    }
     if path.ends_with("/fail") {
         std::process::exit(4)
     }
@@ -20,5 +39,19 @@ fn main() {
     fs::write(format!("site/index.{ext}"), "test").unwrap();
     fs::write(format!("site/記事/1.{ext}"), "fixture").unwrap();
     fs::write("site/test.css", "body{}").unwrap();
-    fs::write("report.json", "{}").unwrap();
+    if path.ends_with("/broken") {
+        fs::write(
+            "site/index.html",
+            "<h1>Docs</h1><img src='lost.png'><a href='missing.html'>link</a>",
+        )
+        .unwrap();
+        fs::write("site/zero.css", "").unwrap();
+        fs::write(
+            "report.json",
+            r#"{"results":[{"status":404},{"status":"500"},{"status":"200"}]}"#,
+        )
+        .unwrap();
+        return;
+    }
+    fs::write("report.json", r#"{"results":[{"status":"200"}]}"#).unwrap();
 }

@@ -24,6 +24,16 @@ function App() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [list, setList] = useState<string[][]>([])
+  const [preview, setPreview] = useState('')
+  const [audit, setAudit] = useState<{
+    id: string
+    state: string
+    empty: number
+    http: number
+    missing: number
+    unchecked: number
+    examples: string[]
+  }>()
   const [job, setJob] = useState('')
   const [stats, setStats] = useState(['idle', '0', '0', '0'])
   const [status, pages, files, size] = stats
@@ -69,6 +79,10 @@ function App() {
     ),
     empty: t('閲覧できるファイルがありません。', 'No files available to preview.'),
     launch: t('保存エンジンを起動できませんでした。', 'The engine could not start.'),
+    incomplete: t(
+      '保存内容に問題があります。「内容を検査」で詳細を確認してください。',
+      'Check the exported files before creating a ZIP.',
+    ),
     busy: t('他の保存が進行中です。', 'Another job is active.'),
     io: t(
       'ファイルを操作できません。保存先とアクセス権を確認してください。',
@@ -77,6 +91,7 @@ function App() {
   }
   const states: Record<string, string> = {
     running: t('保存しています', 'Saving site'),
+    partial: t('要確認', 'Review needed'),
     done: t('保存完了', 'Saved'),
     empty: t('ページを取得できませんでした', 'No pages saved'),
     cancelled: t('保存を停止しました', 'Stopped'),
@@ -104,6 +119,8 @@ function App() {
   }
   function navigate(v: Screen) {
     if (working || busy) return
+    setPreview('')
+    setAudit(undefined)
     setView(v)
     setError('')
     if (v === 'library') void run(load)
@@ -142,6 +159,10 @@ function App() {
   }, [advanced])
   const start = () =>
     run(async () => {
+      if (!/^\d{1,5}$/.test(limit) || Number(limit) < 1 || Number(limit) > 10000) {
+        setAdvanced(true)
+        throw 'args'
+      }
       const address = normalized(url)
       if (demo) {
         const options = [
@@ -177,6 +198,8 @@ function App() {
         clean ? '1' : '0',
         images ? '1' : '0',
       )
+      setPreview('')
+      setAudit(undefined)
       setJob(id)
       setStats(['running', '0', '0', '0'])
       setView('job')
@@ -185,6 +208,12 @@ function App() {
   function output(id: string, kind: string, hasZip = false) {
     const take = (act: string) =>
       run(async () => {
+        if (act === 'audit') {
+          const [state, details] = await call(act, id)
+          setAudit({ ...JSON.parse(details), state, id })
+          return
+        }
+        setPreview('')
         await call(act, id)
         if (act === 'zip') {
           await load()
@@ -192,21 +221,68 @@ function App() {
         }
       })
     return (
-      <div className="actions">
-        {kind !== 'md' && (
-          <button disabled={busy} onClick={() => take('preview')}>
-            <Icon name="offline" size={18} />
-            {t('プレビュー', 'Preview')}
-          </button>
+      <>
+        {audit?.id === id && (
+          <div className="review" role="status">
+            <strong>
+              {audit.state === 'done'
+                ? t('検査した範囲で問題は見つかりませんでした', 'No issues found in the checks run')
+                : t('保存内容を確認してください', 'Review the export')}
+            </strong>
+            <p>
+              {t('空のファイル', 'Empty files')} {audit.empty} · {t('参照先の問題', 'Link issues')}{' '}
+              {audit.missing} · {t('取得エラー', 'Request errors')} {audit.http} ·{' '}
+              {t('未確認', 'Unchecked')} {audit.unchecked}
+            </p>
+            {audit.examples.length > 0 && (
+              <details>
+                <summary>{t('該当ファイルの例', 'Affected files')}</summary>
+                <ul>
+                  {audit.examples.map((v, i) => (
+                    <li key={i}>{v}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
         )}
-        <button disabled={busy} onClick={() => take('folder')}>
-          <Icon name="folder" size={18} />
-          {t('フォルダを開く', 'Open folder')}
-        </button>
-        <button disabled={busy || hasZip} onClick={() => take('zip')}>
-          {hasZip ? t('ZIP作成済み', 'ZIP ready') : t('ZIPを作成', 'Export ZIP')}
-        </button>
-      </div>
+        {preview === id && (
+          <div role="alert" className="review">
+            <p>
+              {t(
+                '保存したページをブラウザで開きます。スクリプトが動作したり外部に通信したりすることがあります。信頼できるサイトですか？',
+                'The page can run scripts or contact other sites in your browser. Do you trust this site?',
+              )}
+            </p>
+            <div className="actions">
+              <button disabled={busy} onClick={() => setPreview('')}>
+                {t('キャンセル', 'Cancel')}
+              </button>
+              <button disabled={busy} onClick={() => take('preview')}>
+                {t('信頼して開く', 'Trust and open')}
+              </button>
+            </div>
+          </div>
+        )}
+        <div className="actions">
+          <button disabled={busy} onClick={() => take('audit')}>
+            {t('内容を検査', 'Check files')}
+          </button>
+          {kind !== 'md' && (
+            <button disabled={busy} onClick={() => setPreview(id)}>
+              <Icon name="offline" size={18} />
+              {t('プレビュー', 'Preview')}
+            </button>
+          )}
+          <button disabled={busy} onClick={() => take('folder')}>
+            <Icon name="folder" size={18} />
+            {t('フォルダを開く', 'Open folder')}
+          </button>
+          <button disabled={busy || hasZip} onClick={() => take('zip')}>
+            {hasZip ? t('ZIP作成済み', 'ZIP ready') : t('ZIPを作成', 'Export ZIP')}
+          </button>
+        </div>
+      </>
     )
   }
   const folder = (
@@ -227,6 +303,8 @@ function App() {
           disabled={busy || demo}
           onClick={() =>
             run(async () => {
+              setPreview('')
+              setAudit(undefined)
               setConfig(await call('pick'))
               if (view === 'library') await load()
             })
@@ -471,7 +549,7 @@ function App() {
                     {titles[m as Mode]} · {p} {t('ページ', 'pages')} · {f} {t('ファイル', 'files')}{' '}
                     · {bytes(b)}
                   </p>
-                  {state === 'done' && Number(p) > 0 ? (
+                  {(state === 'done' || state === 'partial') && Number(p) > 0 ? (
                     output(id, m, z === 'true')
                   ) : (
                     <button
@@ -514,13 +592,18 @@ function App() {
               </button>
             ) : (
               <>
-                {status === 'done' ? (
+                {status === 'done' || status === 'partial' ? (
                   <>
                     <p>
-                      {t(
-                        'リンク切れや未取得の素材は、保存先のレポートで確認してください。',
-                        'Check the local report for missing assets and broken links.',
-                      )}
+                      {status === 'partial'
+                        ? t(
+                            '空のファイルや取得エラー、未確認の項目があります。「内容を検査」で確認してください。問題が残る間はZIPを作成できません。',
+                            'Some content is missing or unverified. Check the files before creating a ZIP.',
+                          )
+                        : t(
+                            '元サイトを変更する前に、主要ページと画像をオフラインで確認してください。',
+                            'Check key pages and images offline before changing the original site.',
+                          )}
                     </p>
                     {output(job, mode)}
                   </>

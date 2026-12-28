@@ -637,3 +637,23 @@ progress {
   margin-top: 8px;
   min-height: 90px;
 }
+.review {
+  margin: 1rem 0;
+  padding: 1rem;
+  background: #fff6ee;
+  border: 1px solid #fac6a6;
+  border-radius: 12px;
+  color: #5b3018;
+  overflow-wrap: anywhere;
+  text-align: left;
+  font-size: 14px;
+}
+.review summary {
+  cursor: pointer;
+}
+.review p {
+  margin: 0.45rem 0;
+}
+.actions {
+  flex-wrap: wrap;
+}
