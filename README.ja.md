@@ -4,7 +4,16 @@
 
 自分で管理するサイトの保存や、許可を得たサイトの移管を担当する方向けのアプリです。URLを入力し、保存モードと保存先を選ぶと、SiteOne Crawlerがリンクをたどってページや画像を取得します。保存後は一覧からHTMLを開いたり、移管用のZIPを作成したりできます。
 
-**現在は開発プレビューです。** 実際の保存にはSiteOne Crawlerが必要です。エンジン同梱のMac版は、そのまま起動できます。Mac向けにSwiftとWebKitを使った起動方法も用意しています。Appleシリコン搭載MacではTauri版のリリースビルドも確認済みです。Windows版は検証中です。
+**[SiteHako v0.1.0 をダウンロード](https://github.com/takumi-dev/sitehako/releases/tag/v0.1.0)** · [コマンド作成デモをダウンロード](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-demo.html)
+
+どちらのZIPにも保存エンジンのSiteOne Crawler 2.5.1が入っています。ZIPをフォルダごと展開してから起動してください。
+
+| お使いの環境 | ダウンロード | 起動方法 |
+| --- | --- | --- |
+| Windows x64 | [Windows版ZIP](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-windows-x64.zip) | SiteHako.exe を開きます。WebView2が必要です。アプリは未署名です。 |
+| Appleシリコン搭載Mac | [Mac版ZIP](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-macOS-arm64.zip) | SiteHako.app を開きます。アドホック署名済みで、Appleの公証は受けていません。 |
+
+OSの保護機能により起動できない場合があります。保護機能は有効にしたまま、必要に応じて下記のビルド手順を利用してください。配布ファイルの照合にはリリースに含まれる SHA256SUMS を使えます。HTMLデモでは設定を試して保存コマンドを作成できます。サイトの取得は行いません。
 
 | 目的 | 保存モード | 保存結果 |
 | --- | --- | --- |
@@ -14,8 +23,8 @@
 
 ## 初めて保存するとき
 
-1. エンジンが同梱されていない場合は、[公式配布ページ](https://github.com/janreges/siteone-crawler/releases)からOSとCPUに合ったSiteOne Crawlerを導入します。想定バージョンは2.5.1です。PATH上に配置するか、環境変数 SITEHAKO_ENGINE に信頼できる実行ファイルの絶対パスを指定します。
-2. アプリを起動し、許可を得たサイトのURLを入力します。初回は「詳細設定」で「このページだけ」を選ぶと短時間で確認できます。
+1. 上のZIPを利用する場合は、展開したアプリを開きます。エンジンを同梱せずにビルドした場合は、[公式配布ページ](https://github.com/janreges/siteone-crawler/releases)からOSとCPUに合ったSiteOne Crawlerを導入します。想定バージョンは2.5.1です。PATH上に配置するか、環境変数 SITEHAKO_ENGINE に信頼できる実行ファイルの絶対パスを指定します。
+2. 保存の許可を得たサイトのURLを入力します。初回は「詳細設定」で「このページだけ」を選ぶと短時間で確認できます。
 3. 保存先を選び「保存を開始」を押します。初期設定ではダウンロードフォルダ内のSiteHakoに、実行ごとに別のフォルダを作ります。
 4. 「保存したファイルを表示」でページや画像の入った site/ が直接開きます。
 5. 「ZIPを作成」を押すと、同じ画面に完了メッセージと保存先が表示されます。完了メッセージ内の「ZIPの保存場所を開く」を押すと、Finder またはエクスプローラーで site.zip が選択されます。「保存済み」からも開けます。
@@ -91,7 +100,7 @@ node scripts/build-release.mjs --tauri
 ./scripts/windows-package.ps1
 ~~~
 
-SiteOneの公式リリースにあるSHA-256とダウンロード内容を照合し、テスト用サイトを保存します。作成したZIPを別フォルダに展開して画面からRustへの接続とエンジンの検出を確認します。成功すると署名なしの開発用ファイル `build/SiteHako-windows-x64.zip` が生成されます。フォルダごと展開して使います。Windowsのtar.exeでは日本語のファイル名を読み取れない場合があります。サイトのZIPはPowerShell 7のExpand-Archiveで展開してください。
+SiteOneの公式リリースにあるSHA-256とダウンロード内容を照合し、テスト用サイトを保存します。作成したZIPを別フォルダに展開して画面からRustへの接続とエンジンの検出を確認します。成功すると署名なしのポータブル版 `build/SiteHako-windows-x64.zip` が生成されます。フォルダごと展開して使います。Windowsのtar.exeでは日本語のファイル名を読み取れない場合があります。サイトのZIPはPowerShell 7のExpand-Archiveで展開してください。
 
 ### Microsoft Store向けの準備
 

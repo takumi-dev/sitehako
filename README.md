@@ -4,7 +4,16 @@
 
 A desktop front end for site owners, developers and archivists. Paste a starting URL, choose a format and save to a new folder. SiteOne Crawler follows links and exports the content. SiteHako manages the job, keeps the report separate and creates a ZIP of the exported files.
 
-**Development preview.** The native macOS shell and the Tauri desktop target share the same React UI and Rust job manager. The Tauri release target builds on Apple silicon. Windows validation is in progress. A working SiteOne Crawler installation is required for live saves.
+**[Download SiteHako v0.1.0](https://github.com/takumi-dev/sitehako/releases/tag/v0.1.0)** · [Download the command demo](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-demo.html)
+
+Both desktop ZIPs include SiteOne Crawler 2.5.1. Extract the entire ZIP before opening the app.
+
+| Platform | File | Start here |
+| --- | --- | --- |
+| Windows x64 | [Windows ZIP](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-windows-x64.zip) | Open SiteHako.exe. WebView2 is required. The app is unsigned. |
+| macOS on Apple silicon | [macOS ZIP](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-macOS-arm64.zip) | Open SiteHako.app. This build is ad hoc signed and has not been notarized by Apple. |
+
+Your OS may block these builds. Keep system protections enabled. If necessary, use the build instructions below. The release includes SHA256SUMS for checking downloads. The HTML demo generates a command locally and does not download a website.
 
 | Task | Mode | Result |
 | --- | --- | --- |
@@ -14,8 +23,8 @@ A desktop front end for site owners, developers and archivists. Paste a starting
 
 ## First save
 
-1. If your build does not include the engine, install [SiteOne Crawler](https://github.com/janreges/siteone-crawler/releases) for your OS and architecture. The CLI options target version 2.5.1. Use a trusted binary on PATH or set SITEHAKO_ENGINE to its absolute path.
-2. Build with the commands below. Start with a public HTTP(S) site you control. Under Options, choose **This page only** for a quick check, then expand the depth.
+1. If you downloaded a desktop ZIP above, open the extracted app. For a source build without a bundled engine, install [SiteOne Crawler](https://github.com/janreges/siteone-crawler/releases) for your OS and architecture. The CLI options target version 2.5.1. Use a trusted binary on PATH or set SITEHAKO_ENGINE to its absolute path.
+2. Enter the URL of a public HTTP(S) site you control. Under Options, choose **This page only** for a quick check, then expand the depth.
 3. Select the parent directory and start saving. A new sh-… folder contains the site/ export and separate local logs. The default parent is Downloads/SiteHako. Choose the same parent to view past jobs after a restart.
 4. Choose **Show saved files** to open the exported pages and assets directly.
 5. Choose **Export ZIP** to package the contents of site/. A confirmation shows the saved path on the same screen. Use **Show ZIP in folder** in the confirmation or in **Saved sites** to select site.zip in Finder or File Explorer. An existing archive is never overwritten.
@@ -57,7 +66,7 @@ node scripts/build-release.mjs --tauri
 ./scripts/windows-package.ps1
 ~~~
 
-The first script verifies the upstream SiteOne archive against its release SHA-256. The second extracts the portable ZIP into a fresh directory and checks webview startup, native IPC and engine discovery. A successful run produces an unsigned development preview at `build/SiteHako-windows-x64.zip`. Extract the whole directory before launching the app. Use PowerShell 7 Expand-Archive for site ZIPs with non-ASCII paths. Some Windows tar.exe versions cannot decode them.
+The first script verifies the upstream SiteOne archive against its release SHA-256. The second extracts the portable ZIP into a fresh directory and checks webview startup, native IPC and engine discovery. A successful run produces an unsigned portable ZIP at `build/SiteHako-windows-x64.zip`. Extract the whole directory before launching the app. Use PowerShell 7 Expand-Archive for site ZIPs with non-ASCII paths. Some Windows tar.exe versions cannot decode them.
 
 ## Options and limits
 
