@@ -68,6 +68,12 @@ try {
           if (action === 'start') window.starts.push(args)
           window.actions.push(action)
           if (action === 'poll' && samples.length) return [...samples[0]]
+          if (action === 'logs') return [JSON.stringify([
+            { phase: 'fetch', done: 2, total: 3, name: 'logo.png', status: -2, kind: 'Image', size: '0 B', time: '5 s' },
+            { phase: 'discover', done: 1, total: 1, name: 'index.html', status: 200, kind: 'HTML', size: '2 kB', time: '25 ms' },
+          ])]
+          if (action === 'reveal-zip' || action === 'folder') window.shown = [action, ...args]
+          if (action === 'zip' && args[0] === 'test1') throw 'zip'
           return {
             config: ['Downloads/SiteHako', 'true'],
             start: ['test' + window.starts.length],
@@ -93,9 +99,23 @@ try {
   // can otherwise miss a transient frame between Playwright retries.
   for (const label of ['処理済み 2 / 3 件', '処理済み 4 / 12 件', '処理済み 17 / 25 件', '書き出したファイル 30']) {
     await page.locator('.live p').filter({ hasText: label }).waitFor()
+    if (label.includes('2 / 3')) {
+      await btn('詳細ログ').click()
+      const log = page.getByRole('dialog')
+      await log.getByText('HTTP 200').waitFor()
+      await log.getByLabel(/エラーのみ/).check()
+      await log.getByText('タイムアウト').waitFor()
+      assert.equal(await log.locator('tbody tr').count(), 1)
+      await page.waitForFunction(() => window.actions.filter(x => x === 'logs').length >= 2)
+    }
     await page.evaluate(() => window.advanceSample())
   }
-  await page.getByRole('heading', { name: '一部を保存しました' }).waitFor()
+  await page.locator('.job h1').filter({ hasText: '一部を保存しました' }).waitFor()
+  await page.getByText(/自動更新中/).waitFor({ state: 'detached' })
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog').waitFor({ state: 'detached' })
+  await btn('詳細ログ').click()
+  await btn('閉じる').click()
   assert.equal(await btn('内容を検査').count(), 0)
   await page.getByText('画像 70', { exact: true }).waitFor()
   await page.getByText(/CDN/).waitFor()
@@ -115,12 +135,21 @@ try {
   await btn('信頼して開く').click()
   await page.waitForFunction(() => window.actions.includes('preview'))
   await btn('ZIPを作成').click()
-  await btn('ZIP作成済み').waitFor()
-  assert(await btn('ZIP作成済み').isDisabled())
-  assert(await btn('ZIPを作成').isEnabled())
+  await page.getByRole('status').filter({ hasText: 'ZIPを作成しました' }).waitFor()
+  await page.getByText(/Downloads\/SiteHako\/test2\/site\.zip/).waitFor()
+  assert.equal(await btn('ZIPを作成').count(), 0)
+  await btn('ZIPの場所を開く').click()
+  await page.waitForFunction(() => window.shown?.join() === 'reveal-zip,test2')
+  await btn('保存したファイルを表示').click()
+  await page.waitForFunction(() => window.shown?.join() === 'folder,test2')
+  await btn('保存済み').click()
+  await btn('ZIPの場所を開く').waitFor()
+  await btn('ZIPを作成').click()
+  await page.getByRole('alert').filter({ hasText: 'ZIPを作成できませんでした' }).waitFor()
+  assert.equal(await page.getByText('ZIPを作成しました').count(), 0)
   assert.equal(await btn('内容を検査').count(), 0)
   const actions = await page.evaluate(() => window.actions)
-  assert.deepEqual(actions.slice(-2), ['zip', 'list'])
+  assert.deepEqual(actions.slice(-5), ['zip', 'reveal-zip', 'folder', 'list', 'zip'])
   assert(!actions.includes('audit'))
   console.log('Image settings, retry, preview consent and direct partial ZIP passed')
 } finally {

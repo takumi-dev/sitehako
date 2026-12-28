@@ -19,6 +19,10 @@ pub(super) struct Plan {
     pub limit: usize,
 }
 
+// SiteOne applies ignore rules both when queuing URLs and when rewriting HTML.
+// Otherwise an external iframe src can become a non-existent local JPEG.
+const PLAYER: &str = r"(?:(?:www\.)?youtube(?:-nocookie)?\.com/embed/|player\.vimeo\.com/video/)";
+
 pub(super) fn flags(input: &[String]) -> Result<Plan, String> {
     let [url, mode, limit, depth, assets, remove, images] = input else {
         return Err("args".into());
@@ -78,6 +82,9 @@ pub(super) fn flags(input: &[String]) -> Result<Plan, String> {
     match mode.as_str() {
         "offline" | "migrate" => {
             export.push("--offline-export-dir=site".into());
+            export.push(format!("--ignore-regex=(?i)^(?:https?:)?//{PLAYER}"));
+            // A protocol-relative source would inherit file: in a local preview.
+            export.push(format!(r#"--replace-content=~(\b(?:data-)?src\s*=\s*["']?)(?://|http://)({PLAYER})~i -> ${{1}}https://$2"#));
             export.push(format!("--offline-export-remove-unwanted-code={remove}"));
             if mode == "migrate" {
                 export.push("--offline-export-preserve-url-structure".into())
@@ -169,22 +176,95 @@ pub(super) fn launch(
     Ok((child, reader))
 }
 
-// The CLI flushes "completed/known | ..." rows to stdout long before it
-// writes the export. Never return raw logs (possibly containing URLs) to UI.
-pub(super) fn progress(log: &mut File) -> io::Result<Option<(usize, usize)>> {
+// Read independently of the writer. Never forward the raw CLI stream to a webview.
+fn tail(log: &mut File, limit: u64) -> io::Result<String> {
     let end = log.metadata()?.len();
-    log.seek(SeekFrom::Start(end.saturating_sub(65536)))?;
+    log.seek(SeekFrom::Start(end.saturating_sub(limit)))?;
     let mut bytes = Vec::new();
-    log.take(65536).read_to_end(&mut bytes)?;
-    Ok(String::from_utf8_lossy(&bytes)
+    log.take(limit).read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn counters(prefix: &str) -> Option<(usize, usize)> {
+    let (done, total) = prefix.trim().split_once('/')?;
+    let done = done.parse::<usize>().ok()?;
+    let total = total.parse::<usize>().ok()?;
+    (done > 0 && done <= total).then_some((done, total))
+}
+
+pub(super) fn progress(log: &mut File) -> io::Result<Option<(usize, usize)>> {
+    Ok(tail(log, 64 * 1024)?
         .rsplit(['\r', '\n'])
-        .find_map(|line| {
-            let (prefix, _) = line.split_once('|')?;
-            let (done, total) = prefix.trim().split_once('/')?;
-            let done = done.parse::<usize>().ok()?;
-            let total = total.parse::<usize>().ok()?;
-            (done > 0 && done <= total).then_some((done, total))
-        }))
+        .find_map(|line| counters(line.split_once('|')?.0)))
+}
+
+fn measurement<'a>(field: Option<&'a str>, units: &[&str]) -> &'a str {
+    let Some(value) = field else { return "" };
+    let Some((number, unit)) = value.split_once(' ') else {
+        return "";
+    };
+    if number.len() <= 12
+        && number.parse::<f64>().is_ok_and(f64::is_finite)
+        && units.contains(&unit)
+    {
+        value
+    } else {
+        ""
+    }
+}
+
+fn request_row(line: &str, phase: &str) -> Option<Value> {
+    let mut fields = line.split('|').map(str::trim);
+    let (done, total) = counters(fields.next()?)?;
+    let path = fields.next()?.split(['?', '#']).next()?.trim_end();
+    let status = fields.next()?.split(':').next()?.parse::<i16>().ok()?;
+    if !(-99..=0).contains(&status) && !(100..=599).contains(&status) {
+        return None;
+    }
+    let kind = match fields.next()? {
+        k @ ("HTML" | "Image" | "CSS" | "JS" | "Font" | "Video" | "Audio" | "Document"
+        | "Redirect" | "JSON" | "XML") => k,
+        _ => "Other",
+    };
+    // Show only a short basename, never credentials, directory names or query strings.
+    let name = match path.rsplit_once('/') {
+        Some((_, "")) => "/",
+        Some((_, file))
+            if file.len() <= 80
+                && file
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) =>
+        {
+            file
+        }
+        _ => "…",
+    };
+    let time = measurement(fields.next(), &["ms", "s", "min"]);
+    let size = measurement(fields.next(), &["B", "kB", "KB", "MB", "GB"]);
+    Some(
+        serde_json::json!({ "phase":phase, "done":done, "total":total, "name":name,
+        "status":status, "kind":kind, "time":time, "size":size }),
+    )
+}
+
+pub(super) fn logs(dir: &Path) -> io::Result<Value> {
+    let mut rows = Vec::new();
+    for (file, phase) in [("engine.log", "fetch"), ("discovery.log", "discover")] {
+        let path = dir.join(file);
+        match audit::metadata(&path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+            Ok(m) if !m.is_file() => return Err(io::ErrorKind::InvalidData.into()),
+            _ => (),
+        }
+        let text = tail(&mut File::open(path)?, 256 * 1024)?;
+        rows.extend(
+            text.rsplit(['\r', '\n'])
+                .filter_map(|line| request_row(line, phase))
+                .take(300 - rows.len()),
+        );
+    }
+    Ok(Value::Array(rows))
 }
 
 #[cfg(test)]

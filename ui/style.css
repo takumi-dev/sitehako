@@ -672,3 +672,80 @@ article p {
 .actions {
   flex-wrap: wrap;
 }
+.job .actions {
+  justify-content: center;
+}
+.zip-result {
+  margin-top: 16px;
+  max-width: 100%;
+  padding: 14px 18px;
+  border-radius: 10px;
+  color: #16613e;
+  background: #edf9f1;
+}
+.zip-result small {
+  display: block;
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.logs {
+  color: inherit;
+  width: min(830px, 94vw);
+  border: none;
+  border-radius: 16px;
+  padding: 22px;
+  box-shadow: 0 14px 60px #24120026;
+  font-size: 14px;
+}
+.logs::backdrop {
+  background: #17161966;
+}
+.logs button {
+  min-height: 36px;
+  padding: 0 16px;
+}
+.logs .summary {
+  margin: 16px 0;
+  color: var(--secondary);
+}
+.logs label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.log-scroll {
+  height: min(54vh, 440px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.logs p {
+  text-align: center;
+  padding: 24px 0;
+}
+.logs table {
+  width: 100%;
+  border-spacing: 0;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.logs th {
+  position: sticky;
+  top: 0;
+  background: #f8f7f6;
+}
+.logs th, .logs td {
+  border-bottom: 1px solid #eeeae8;
+  padding: 10px;
+}
+.logs td:nth-child(2) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 100px;
+}
+.log-error, .logs [role='alert'] {
+  color: #a42e0c;
+  font-weight: 600;
+}

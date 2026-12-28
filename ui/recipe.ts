@@ -21,12 +21,18 @@ export function recipe(url: string, limit: number, depth: string, options: strin
   const common = ['--workers=2', '--max-reqs-per-sec=3', '--no-cache']
   const command = (args: string[]) => 'siteone-crawler ' + [...args, ...common].map(quote).join(' ')
   const single = depth === '0' || limit === 1
+  const player = '(?:(?:www\\.)?youtube(?:-nocookie)?\\.com/embed/|player\\.vimeo\\.com/video/)'
+  const embeds = options.includes('--offline-export-dir=site') ? [
+    '--ignore-regex=(?i)^(?:https?:)?//' + player,
+    '--replace-content=~(\\b(?:data-)?src\\s*=\\s*["\']?)(?://|http://)(' + player + ')~i -> ${1}https://$2',
+  ] : []
   const save = command([
     single ? '--url=' + url : '--url-list=pages.txt',
     '--single-page',
     '--max-queue-length=2147483647',
     '--max-visited-urls=2147483647',
     ...options,
+    ...embeds,
   ])
   if (single) return save
   const discover = command([

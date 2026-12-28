@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { Art, Icon } from './Graphics'
 import { bytes, call, normalized, demo } from './api'
 import { recipe as commandRecipe } from './recipe'
+import { LogDialog } from './LogDialog'
 import './style.css'
 
 type Mode = 'offline' | 'migrate' | 'md'
@@ -25,6 +26,10 @@ function App() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [list, setList] = useState<string[][]>([])
+  const [logId, setLogId] = useState('')
+  const zipNotice = useRef<HTMLDivElement>(null)
+  const [createdZip, setCreatedZip] = useState('')
+  const [zipping, setZipping] = useState('')
   const [preview, setPreview] = useState('')
   const [job, setJob] = useState('')
   const [stats, setStats] = useState(['idle', '0', '0', '0'])
@@ -123,6 +128,7 @@ function App() {
   function navigate(v: Screen) {
     if (working || busy) return
     setPreview('')
+    setCreatedZip('')
     setView(v)
     setError('')
     if (v === 'library') void run(load)
@@ -198,6 +204,7 @@ function App() {
       )
       setPreview('')
       setLimit(budget)
+      setCreatedZip('')
       setJob(id)
       started.current = performance.now()
       setElapsed(0)
@@ -206,14 +213,39 @@ function App() {
       setView('job')
       setAdvanced(false)
     })
+  useEffect(() => {
+    if (createdZip) zipNotice.current?.scrollIntoView({ block: 'nearest' })
+  }, [createdZip])
+  const logButton = (id: string) => (
+    <button type="button" aria-haspopup="dialog" onClick={() => setLogId(id)}>
+      {t('詳細ログ', 'Detailed log')}
+    </button>
+  )
+  const filesButton = (id: string) => (
+    <button disabled={busy} onClick={() => run(async () => { await call('folder', id) })}>
+      <Icon name="folder" size={18} />
+      {t('保存したファイルを表示', 'Show saved files')}
+    </button>
+  )
   function output(id: string, kind: string, hasZip = false) {
+    const ready = hasZip || createdZip === id
+    const separator = config[0]?.includes('\\') ? '\\' : '/'
+    const path = [config[0]?.replace(/[\\/]+$/, ''), id, 'site.zip'].join(separator)
     const take = (act: string) =>
       run(async () => {
         setPreview('')
-        await call(act, id)
-        if (act === 'zip') {
-          await load()
-          setView('library')
+        if (act !== 'zip') {
+          await call(act, id)
+          return
+        }
+        setCreatedZip('')
+        setZipping(id)
+        try {
+          await call('zip', id)
+          setCreatedZip(id)
+          setList(rows => rows.map(row => row[0] === id ? [...row.slice(0, 8), 'true'] : row))
+        } finally {
+          setZipping('')
         }
       })
     return (
@@ -243,14 +275,19 @@ function App() {
               {t('プレビュー', 'Preview')}
             </button>
           )}
-          <button disabled={busy} onClick={() => take('folder')}>
-            <Icon name="folder" size={18} />
-            {t('フォルダを開く', 'Open folder')}
+          {filesButton(id)}
+          <button disabled={busy} onClick={() => take(ready ? 'reveal-zip' : 'zip')}>
+            {ready ? t('ZIPの場所を開く', 'Show ZIP in folder') :
+              zipping === id ? t('ZIPを作成中…', 'Creating ZIP…') : t('ZIPを作成', 'Export ZIP')}
           </button>
-          <button disabled={busy || hasZip} onClick={() => take('zip')}>
-            {hasZip ? t('ZIP作成済み', 'ZIP ready') : t('ZIPを作成', 'Export ZIP')}
-          </button>
+          {logButton(id)}
         </div>
+        {createdZip === id && (
+          <div ref={zipNotice} role="status" className="zip-result">
+            <strong>{t('ZIPを作成しました', 'ZIP created')}</strong>
+            <small>{t('保存先', 'Saved to')}　{path}</small>
+          </div>
+        )}
       </>
     )
   }
@@ -273,6 +310,7 @@ function App() {
           onClick={() =>
             run(async () => {
               setPreview('')
+              setCreatedZip('')
               setConfig(await call('pick'))
               if (view === 'library') await load()
             })
@@ -526,15 +564,7 @@ function App() {
                   {(state === 'done' || state === 'partial') && Number(p) > 0 ? (
                     output(id, m, z === 'true')
                   ) : (
-                    <button
-                      onClick={() =>
-                        run(async () => {
-                          await call('folder', id)
-                        })
-                      }
-                    >
-                      {t('フォルダを開く', 'Open folder')}
-                    </button>
+                    <div className="actions">{filesButton(id)}{logButton(id)}</div>
                   )}
                 </article>
               ))
@@ -587,10 +617,13 @@ function App() {
             )}
             {notice}
             {working ? (
-              <button disabled={busy} onClick={() => run(async () => setStats(await call('stop')))}>
-                <Icon name="stop" size={18} />
-                {t('停止', 'Stop')}
-              </button>
+              <div className="actions">
+                <button disabled={busy} onClick={() => run(async () => setStats(await call('stop')))}>
+                  <Icon name="stop" size={18} />
+                  {t('停止', 'Stop')}
+                </button>
+                {logButton(job)}
+              </div>
             ) : (
               <>
                 {status === 'done' || status === 'partial' ? (
@@ -628,23 +661,7 @@ function App() {
                     )}
                   </>
                 ) : (
-                  <>
-                    <p>
-                      {t(
-                        '保存先の discovery.log または engine.log で詳細を確認できます。',
-                        'See discovery.log or engine.log in the output folder.',
-                      )}
-                    </p>
-                    <button
-                      onClick={() =>
-                        run(async () => {
-                          await call('folder', job)
-                        })
-                      }
-                    >
-                      {t('フォルダを開く', 'Open folder')}
-                    </button>
-                  </>
+                  <div className="actions">{filesButton(job)}{logButton(job)}</div>
                 )}
                 <button className="primary again" disabled={busy} onClick={() => navigate('form')}>
                   {t('保存画面に戻る', 'Back to new save')}
@@ -654,6 +671,9 @@ function App() {
           </section>
         )}
       </main>
+      {logId && (
+        <LogDialog key={logId} id={logId} live={working && job === logId} en={en} onClose={() => setLogId('')} />
+      )}
     </div>
   )
 }

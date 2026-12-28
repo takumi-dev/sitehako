@@ -98,6 +98,20 @@ fn show(path: &Path, launch: impl FnOnce(&mut Command) -> io::Result<()>) -> Rep
     launch(c.arg(path)).map_err(io_err)?;
     Ok(vec![])
 }
+fn reveal_zip(dir: &Path, launch: impl FnOnce(&mut Command) -> io::Result<()>) -> Reply {
+    let path = dir.join("site.zip");
+    if !audit::metadata(&path).is_ok_and(|m| m.is_file() && m.len() > 0) {
+        return Err("io".into());
+    }
+    #[cfg(target_os = "macos")]
+    launch(program("/usr/bin/open").arg("-R").arg(path)).map_err(io_err)?;
+    #[cfg(windows)]
+    launch(program("explorer.exe").arg("/select,").arg(path)).map_err(io_err)?;
+    #[cfg(not(any(windows, target_os = "macos")))]
+    return show(dir, launch);
+    #[cfg(any(windows, target_os = "macos"))]
+    Ok(vec![])
+}
 fn zip(root: &Path, files: u64) -> Reply {
     if files == 0 {
         return Err("empty".into());
@@ -629,12 +643,20 @@ impl Manager {
             ("poll", []) => self.poll(false),
             ("stop", []) => self.poll(true),
             ("list", []) => self.list(),
-            ("folder" | "preview" | "zip" | "audit", [id])
+            ("logs", [id]) => {
+                let dir = self.checked(id)?;
+                info(&dir).ok_or("args")?;
+                Ok(vec![crawl::logs(&dir).map_err(io_err)?.to_string()])
+            }
+            ("folder" | "preview" | "zip" | "reveal-zip" | "audit", [id])
                 if self.job.is_none() && (action != "audit" || cfg!(debug_assertions)) =>
             {
                 let dir = self.checked(id)?;
                 if action == "folder" {
-                    return show(&dir, launch);
+                    return show(&dir.join("site"), launch);
+                }
+                if action == "reveal-zip" {
+                    return reveal_zip(&dir, launch);
                 }
                 let (_, mode, _) = info(&dir).ok_or("args")?;
                 let mut stats = Stats::default();
@@ -967,6 +989,37 @@ mod export_tests {
             ("<a href='http://['>malformed</a>", 0, 1),
             ("<a href='%FF'>encoding</a>", 0, 1),
             ("<base href='./'><a href='index.html#part'>local</a>", 0, 0),
+            (
+                "<iframe src='https://www.youtube.com/embed/test?start=10'></iframe>",
+                0,
+                0,
+            ),
+            (
+                "<iframe src='https://youtube-nocookie.com/embed/test'></iframe>",
+                0,
+                0,
+            ),
+            (
+                "<iframe src='https://player.vimeo.com/video/123'></iframe>",
+                0,
+                0,
+            ),
+            (
+                "<iframe src='https://www.youtube.com.example.org/embed/test'></iframe>",
+                0,
+                1,
+            ),
+            (
+                "<iframe src='https://www.youtube.com/watch'></iframe>",
+                0,
+                1,
+            ),
+            ("<img src='https://www.youtube.com/embed/test'>", 0, 1),
+            (
+                "<iframe src='_www.youtube.com/embed/test.jpg'></iframe>",
+                1,
+                0,
+            ),
             ("<video src='film.webm'></video>", 1, 0),
             ("<link rel='stylesheet' href='lost.css'><p>body</p>", 1, 0),
             ("<img src='https://example.org/picture.png'>", 0, 1),
@@ -1066,7 +1119,7 @@ mod export_tests {
     }
 
     #[test]
-    fn desktop_open_receives_only_the_verified_entry_or_job_directory() {
+    fn desktop_open_targets_the_export_or_selects_the_archive() {
         let temp = Temp::new();
         let id = String::from("sh-1-example.org");
         let dir = temp.0.join(&id);
@@ -1083,8 +1136,33 @@ mod export_tests {
             job: None,
         };
         let ids = [id];
+        let archive = dir.join("site.zip");
+        for bytes in [None, Some(""), Some("archive")] {
+            if let Some(data) = bytes {
+                fs::write(&archive, data).unwrap();
+            }
+            let result = m.dispatch(
+                "reveal-zip",
+                &ids,
+                |_| unreachable!(),
+                |cmd| {
+                    let args: Vec<_> = cmd.get_args().collect();
+                    #[cfg(target_os = "macos")]
+                    assert_eq!(args, [std::ffi::OsStr::new("-R"), archive.as_os_str()]);
+                    #[cfg(windows)]
+                    assert_eq!(
+                        args,
+                        [std::ffi::OsStr::new("/select,"), archive.as_os_str()]
+                    );
+                    #[cfg(not(any(windows, target_os = "macos")))]
+                    assert_eq!(args, [dir.as_os_str()]);
+                    Ok(())
+                },
+            );
+            assert_eq!(result.is_ok(), bytes == Some("archive"));
+        }
         for (action, expected) in [
-            ("folder", dir.clone()),
+            ("folder", site.clone()),
             ("preview", site.join("index.html")),
         ] {
             let mut launched = false;

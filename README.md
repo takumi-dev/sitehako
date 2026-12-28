@@ -17,7 +17,12 @@ A desktop front end for site owners, developers and archivists. Paste a starting
 1. If your build does not include the engine, install [SiteOne Crawler](https://github.com/janreges/siteone-crawler/releases) for your OS and architecture. The CLI options target version 2.5.1. Use a trusted binary on PATH or set SITEHAKO_ENGINE to its absolute path.
 2. Build with the commands below. Start with a public HTTP(S) site you control. Under Options, choose **This page only** for a quick check, then expand the depth.
 3. Select the parent directory and start saving. A new sh-… folder contains the site/ export and separate local logs. The default parent is Downloads/SiteHako. Choose the same parent to view past jobs after a restart.
-4. Choose **Export ZIP** from the completion screen or saved sites to package the contents of site/. Upload that content to a static host after testing. An existing site.zip is never intentionally replaced.
+4. Choose **Show saved files** to open the exported pages and assets directly.
+5. Choose **Export ZIP** to package the contents of site/. A confirmation shows the saved path on the same screen. Use **Show ZIP in folder** here or in **Saved sites** to select site.zip in Finder or File Explorer. An existing archive is never overwritten.
+
+**Detailed log** shows up to 300 recent requests, newest first. It refreshes during a save and remains available afterward. Select **Errors only** to find timeouts and HTTP errors. The viewer reads the last 256 KiB of each log and omits query strings. The original logs remain on disk.
+
+Embedded YouTube (including privacy-enhanced mode) and Vimeo players stay online and require internet access. Opening a local HTML file may cause YouTube error 153 when the browser sends no referrer. Check playback on the target host after migration.
 
 ## Build and run
 

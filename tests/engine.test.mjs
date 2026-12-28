@@ -77,7 +77,7 @@ test('invalid requests cannot start a job or select a file', async (t) => {
       'url',
     ])
   }
-  for (const action of ['folder', 'zip', 'preview'])
+  for (const action of ['folder', 'zip', 'preview', 'logs', 'reveal-zip'])
     assert.deepEqual(await ask(action, '../../outside'), ['error', 'args'])
   assert.deepEqual(await ask('stop'), ['error', 'idle'])
   assert.deepEqual(await readdir(root), [])
@@ -115,7 +115,10 @@ test(
       res.end(
         '<!doctype html><html lang="ja"><head><title>Example</title><link rel="stylesheet" href="/test.css"></head><body><main><h1>' +
           (url === '/' ? '入口ページ' : '子ページ') +
-          '</h1><img src="' + (url === '/' ? 'img/photo.png?' : '/img/photo.png?') + '" alt="Photo"><img src="/second.png" alt="Second"><script src="/app.js"></script><p>保存用のテスト記事。内容を確認します。</p><a href="/child/">続きを読む</a></main></body></html>',
+          '</h1><iframe src="https://www.youtube.com/embed/test?start=12&amp;end=25" allowfullscreen></iframe>' +
+          '<iframe src="//www.youtube-nocookie.com/embed/test"></iframe>' +
+          '<iframe src="https://player.vimeo.com/video/123?h=demo"></iframe>' +
+          '<img src="' + (url === '/' ? 'img/photo.png?' : '/img/photo.png?') + '" alt="Photo"><img src="/second.png" alt="Second"><script src="/app.js"></script><p>保存用のテスト記事。内容を確認します。</p><a href="/child/">続きを読む</a></main></body></html>',
       )
     })
     server.listen(0, '127.0.0.1')
@@ -126,7 +129,7 @@ test(
     })
     const base = 'http://127.0.0.1:' + server.address().port
     for (const mode of ['offline', 'migrate', 'md']) {
-      const [ok, id] = await ask('start', base + '/', mode, '2', '1', '0', '1', '1')
+      const [ok, id] = await ask('start', base + '/', mode, '2', '1', mode === 'offline' ? '1' : '0', '1', '1')
       assert.equal(ok, 'ok', id)
       let row
       // Hosted runners may stall on the first native launch. Use a real
@@ -160,6 +163,10 @@ test(
       assert.match(all, /入口ページ/)
       assert.match(all, /子ページ/)
       if (mode !== 'md') {
+        assert.match(all, /src="https:\/\/www\.youtube\.com\/embed\/test\?start=12&(?:amp;)?end=25"/)
+        assert.match(all, /src="https:\/\/www\.youtube-nocookie\.com\/embed\/test"/)
+        assert.match(all, /src="https:\/\/player\.vimeo\.com\/video\/123\?h=demo"/)
+        assert(!files.some(name => /youtube|vimeo/.test(name)))
         assert(files.some((f) => f.endsWith('.css')))
         assert(Number(row[5]) >= 1, 'An image file should have been saved')
         // Resolve each rewritten src as a browser opening the local HTML would.
@@ -332,6 +339,11 @@ test(
           assert.equal(row[1], expected)
           return { updates, row, dir: join(root, id) }
         }
+        if (suffix === 'live' && Number(row[6]) > 0) {
+          const [ok, json] = await ask('logs', id)
+          assert.equal(ok, 'ok')
+          assert(JSON.parse(json).some(r => r.status === 200 && r.done === Number(row[6])))
+        }
         updates.push(row)
         await delay(30)
       }
@@ -378,6 +390,43 @@ async function exported(root, id = 'sh-10-example.org', mode = 'offline') {
   await writeFile(join(site, 'index.html'), '<h1>Docs</h1>')
   return { id, dir, site }
 }
+
+test('request logs are bounded, newest first, and omit URL secrets and arbitrary text', async t => {
+  const { ask, root } = await setup(t)
+  const { id, dir } = await exported(root)
+  const log = join(dir, 'engine.log')
+  const read = async () => {
+    const [ok, json] = await ask('logs', id)
+    assert.equal(ok, 'ok')
+    assert.doesNotMatch(json, /secret|private|example\.org/)
+    return JSON.parse(json)
+  }
+  assert.deepEqual(await read(), [])
+  await writeFile(join(dir, 'discovery.log'), '1/2 | / | 200 | HTML | 25 ms | 2 kB\r\n')
+  await writeFile(log, [
+    'secret', '0/2 | /secret | 200 | HTML', '1/2 | /secret | 700 | HTML',
+    '1/3 | https://secret@example.org/private/file.png?key=secret#private | 404 | Image | 1.2 s | 0 B',
+    '2/3 | /private/test%40secret | -2:TIM | Other | 5 s | 0 B',
+    '3/3 | /app.js#secret | 302 | secret | secret ms | 3 secret', '4/5 | /secret | 2',
+  ].join('\r'))
+  const rows = await read()
+  assert.deepEqual(rows.map(r => [r.name, r.phase, r.status]), [
+    ['app.js', 'fetch', 302], ['…', 'fetch', -2], ['file.png', 'fetch', 404], ['/', 'discover', 200],
+  ])
+  assert.deepEqual([rows[2].kind, rows[2].time, rows[2].size], ['Image', '1.2 s', '0 B'])
+  await writeFile(log, 'x'.repeat(70000) + '\n' + '1/1 | /ok | 200 | HTML | - | -\n'.repeat(350))
+  assert.equal((await read()).length, 300)
+  await rm(log)
+  await mkdir(log)
+  assert.deepEqual(await ask('logs', id), ['error', 'io'])
+  await rm(log, { recursive: true })
+  if (process.platform !== 'win32') {
+    await symlink(join(dir, 'info.txt'), log)
+    await symlink(join(dir, 'info.txt'), join(dir, 'site.zip'))
+    assert.deepEqual(await ask('logs', id), ['error', 'io'])
+    assert.deepEqual(await ask('reveal-zip', id), ['error', 'io'])
+  }
+})
 
 test('ZIP works for legacy saves with missing links and no report, without changing the source', async (t) => {
   const { ask, root } = await setup(t)

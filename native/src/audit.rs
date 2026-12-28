@@ -13,6 +13,22 @@ use url::Url;
 const PAGE_LIMIT: u64 = 4 * 1024 * 1024;
 const REPORT_LIMIT: u64 = 32 * 1024 * 1024;
 
+fn online_player(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    matches!(url.scheme(), "https" | "http")
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && match host {
+            "youtube.com"
+            | "www.youtube.com"
+            | "youtube-nocookie.com"
+            | "www.youtube-nocookie.com" => url.path().starts_with("/embed/"),
+            "player.vimeo.com" => url.path().starts_with("/video/"),
+            _ => false,
+        }
+}
+
 pub(super) fn metadata(path: &Path) -> io::Result<fs::Metadata> {
     let meta = path.symlink_metadata()?;
     #[cfg(windows)]
@@ -186,6 +202,9 @@ impl Audit {
                     continue;
                 };
                 if target.origin() != base.origin() {
+                    if node.is("iframe") && online_player(&target) {
+                        continue;
+                    }
                     if node.is("img") && matches!(target.scheme(), "https" | "http") {
                         self.remote_images = true;
                     }
