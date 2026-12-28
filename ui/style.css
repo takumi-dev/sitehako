@@ -648,8 +648,21 @@ progress {
   text-align: left;
   font-size: 14px;
 }
-.review summary {
-  cursor: pointer;
+.limit-tip {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.limit-tip button,
+.retry {
+  font-size: 14px;
+  color: #91350d;
+  padding: 0 14px;
+}
+.retry {
+  margin-top: 16px;
 }
 .review p {
   margin: 0.45rem 0;

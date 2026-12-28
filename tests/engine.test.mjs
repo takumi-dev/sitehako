@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   mkdtemp,
   mkdir,
@@ -92,11 +93,14 @@ test(
       if (process.env.REQUIRE_ENGINE) assert.fail('SiteOne Crawler missing')
       return t.skip('requires SiteOne Crawler')
     }
+    const image = await readFile('packaging/windows/Assets/Logo44.png')
     const server = createServer((req, res) => {
       const url = req.url
       if (url === '/slow/') return
       if (url === '/robots.txt')
         return res.writeHead(200, { 'Content-Type': 'text/plain' }).end('User-agent: *\nAllow: /\n')
+      if (url === '/img/photo.png' || url === '/img/photo.png?')
+        return res.writeHead(200, { 'Content-Type': 'image/png' }).end(image)
       if (url === '/test.css')
         return res.writeHead(200, { 'Content-Type': 'text/css' }).end('p{color:teal}')
       if (!['/', '/child/'].includes(url)) return res.writeHead(404).end()
@@ -104,7 +108,7 @@ test(
       res.end(
         '<!doctype html><html lang="ja"><head><title>Example</title><link rel="stylesheet" href="/test.css"></head><body><main><h1>' +
           (url === '/' ? '入口ページ' : '子ページ') +
-          '</h1><p>保存用のテスト記事。内容を確認します。</p><a href="/child/">続きを読む</a></main></body></html>',
+          '</h1><img src="' + (url === '/' ? 'img/photo.png?' : '/img/photo.png?') + '" alt="Photo"><p>保存用のテスト記事。内容を確認します。</p><a href="/child/">続きを読む</a></main></body></html>',
       )
     })
     server.listen(0, '127.0.0.1')
@@ -115,7 +119,7 @@ test(
     })
     const base = 'http://127.0.0.1:' + server.address().port
     for (const mode of ['offline', 'migrate', 'md']) {
-      const [ok, id] = await ask('start', base + '/', mode, '100', '10', '0', '1', '1')
+      const [ok, id] = await ask('start', base + '/', mode, '100', '1', '0', '1', '1')
       assert.equal(ok, 'ok', id)
       let row
       // Hosted runners may stall on the first native launch. Use a real
@@ -138,7 +142,26 @@ test(
       const all = (await Promise.all(pages.map((f) => readFile(join(site, f), 'utf8')))).join('\n')
       assert.match(all, /入口ページ/)
       assert.match(all, /子ページ/)
-      if (mode !== 'md') assert(files.some((f) => f.endsWith('.css')))
+      if (mode !== 'md') {
+        assert(files.some((f) => f.endsWith('.css')))
+        assert(Number(row[5]) >= 1, 'An image file should have been saved')
+        // Resolve each rewritten src as a browser opening the local HTML would.
+        let linked = 0
+        for (const name of pages) {
+          const path = join(site, name)
+          const body = await readFile(path, 'utf8')
+          if (!/入口ページ|子ページ/.test(body)) continue
+          const src = body.match(/<img\b[^>]*?\bsrc=["']([^"']+)["']/i)?.[1]
+          assert(src, name)
+          const url = new URL(src, pathToFileURL(path))
+          assert.equal(url.protocol, 'file:')
+          const local = fileURLToPath(url)
+          assert(files.some((file) => join(site, file) === local), src)
+          assert.deepEqual(await readFile(local), image, name)
+          linked++
+        }
+        assert.equal(linked, 2)
+      }
       if (mode === 'migrate') assert(files.includes(join('child', 'index.html')))
       assert.deepEqual(await ask('zip', id), ['ok'])
       assert.deepEqual(await ask('zip', id), ['error', 'exists'])
@@ -213,20 +236,28 @@ test(
       assert.equal(row[1], expected)
       assert.deepEqual(await ask('poll'), ['error', 'idle'])
       if (expected !== 'done') {
-        assert.equal((await ask('zip', id))[0], 'error')
         if (expected === 'partial') {
+          assert.deepEqual(row.slice(5), ['1', '3', 'true'])
+          const folder = join(root, id)
+          assert.deepEqual(await ask('zip', id), ['ok'])
+          const names = await extract(folder)
+          assert(names.includes('zero.css'))
+          assert.doesNotMatch(names.join('\n'), /audit\.json|engine\.log|report\.json|info\.txt/)
+          assert.match(await readFile(join(folder, 'extracted', 'index.html'), 'utf8'), /lost.png/)
+          assert.deepEqual(await readFile(join(folder, 'extracted', 'saved.PNG')), Buffer.from([0, 255, 128]))
           const [ok, state, raw] = await ask('audit', id)
           const audit = JSON.parse(raw)
           assert.deepEqual(
             [ok, state, audit.empty, audit.http, audit.missing],
             ['ok', 'partial', 1, 2, 2],
           )
-          assert.equal((await readdir(join(root, id))).includes('site.zip'), false)
+        } else {
+          assert.deepEqual(await ask('zip', id), ['error', 'incomplete'])
         }
         if (expected === 'empty') assert.equal(row[2], '0')
         continue
       }
-      assert.deepEqual(row, ['ok', 'done', '2', '3', '17'])
+      assert.deepEqual(row, ['ok', 'done', '2', '3', '17', '0', '1', 'false'])
       assert.deepEqual(await ask('zip', id), ['ok'])
       assert.deepEqual(await ask('zip', id), ['error', 'exists'])
       const folder = join(root, id)
@@ -250,7 +281,7 @@ test(
     const list = await ask('list')
     assert.equal(list.length, 91)
     assert.equal(list.filter((x) => x === 'done').length, 3)
-    assert.equal(list.filter((x) => x === 'true').length, 3)
+    assert.equal(list.filter((x) => x === 'true').length, 4)
   },
 )
 
@@ -265,13 +296,19 @@ async function exported(root, id = 'sh-10-example.org', mode = 'offline') {
   return { id, dir, site }
 }
 
-test('rechecks the actual export just before preview and ZIP, including legacy saves', async (t) => {
+test('ZIP works for legacy saves with missing links and no report, without changing the source', async (t) => {
   const { ask, root } = await setup(t)
   const { site, id, dir } = await exported(root)
   assert.equal((await ask('list'))[5], 'partial')
-  assert.equal((await ask('audit', id))[1], 'done')
-  await writeFile(join(site, 'index.html'), '<h1>Site</h1><a href="guide.html">Guide</a>')
-  assert.deepEqual(await ask('zip', id), ['error', 'incomplete'])
+  await rm(join(dir, 'report.json'))
+  const body = '<h1>Site</h1><a href="guide.html">Guide</a>'
+  await writeFile(join(site, 'index.html'), body)
+  assert.deepEqual(await ask('zip', id), ['ok'])
+  await extract(dir)
+  assert.equal(await readFile(join(dir, 'extracted', 'index.html'), 'utf8'), body)
+  assert.equal(await readFile(join(site, 'index.html'), 'utf8'), body)
+  await rm(join(dir, 'site.zip'))
+  await writeFile(join(dir, 'report.json'), '{"results":[{"status":"200"}]}')
   await writeFile(join(site, 'guide.html'), '<section>Guide</section>')
   assert.equal((await ask('audit', id))[1], 'done')
   await writeFile(join(dir, '.exporting.zip'), 'keep')
@@ -281,8 +318,9 @@ test('rechecks the actual export just before preview and ZIP, including legacy s
   await writeFile(join(site, 'index.html'), '  ')
   assert.equal((await ask('audit', id))[1], 'partial')
   await truncate(join(site, 'guide.html'), 0)
-  for (const action of ['preview', 'zip'])
-    assert.deepEqual(await ask(action, id), ['error', 'empty'])
+  assert.deepEqual(await ask('preview', id), ['error', 'empty'])
+  await truncate(join(site, 'index.html'), 0)
+  assert.deepEqual(await ask('zip', id), ['error', 'empty'])
   await writeFile(join(dir, 'result.txt'), 'failed')
   await writeFile(join(site, 'index.html'), 'recovered')
   assert.deepEqual(await ask('preview', id), ['error', 'incomplete'])
@@ -443,7 +481,7 @@ test('SiteOne shortcut pages require a usable target and never inflate page coun
   await mkdir(folder, { recursive: true })
   await writeFile(alias, stub('資料/index.html'))
   assert.deepEqual(await audit(), ['partial', 1, 0, 1, 0])
-  assert.deepEqual(await ask('zip', id), ['error', 'incomplete'])
+  assert.deepEqual(await ask('zip', id), ['ok'])
   await writeFile(target, '  ')
   assert.deepEqual(await audit(), ['partial', 1, 1, 0, 0])
   await writeFile(target, '<h1>資料</h1>')

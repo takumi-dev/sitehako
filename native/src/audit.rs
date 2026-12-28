@@ -50,6 +50,8 @@ pub(super) fn read_limited(reader: impl Read, limit: u64) -> io::Result<String> 
 #[derive(Default)]
 pub(super) struct Audit {
     pub pages: u64,
+    pub visited: usize,
+    pub remote_images: bool,
     pub entry: Option<PathBuf>,
     empty: u64,
     missing: u64,
@@ -91,6 +93,7 @@ impl Audit {
             self.unchecked += 1;
             return;
         };
+        self.visited = rows.len();
         for row in rows {
             let code = row["status"]
                 .as_u64()
@@ -146,6 +149,9 @@ impl Audit {
                     continue;
                 };
                 if target.origin() != base.origin() {
+                    if node.is("img") && matches!(target.scheme(), "https" | "http") {
+                        self.remote_images = true;
+                    }
                     if target.scheme() == "file"
                         || (!migration && matches!(target.scheme(), "https" | "http") && asset)
                     {

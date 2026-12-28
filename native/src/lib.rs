@@ -315,6 +315,7 @@ fn flags(input: &[String]) -> Result<Vec<String>, String> {
 #[derive(Default)]
 struct Stats {
     files: u64,
+    images: u64,
     bytes: u64,
     pages: u64,
     paths: HashSet<PathBuf>,
@@ -341,6 +342,26 @@ fn scan(dir: &Path, md: bool, s: &mut Stats) -> io::Result<()> {
                 .and_then(|v| v.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
+            if t.len() > 0
+                && matches!(
+                    ext.as_str(),
+                    "png"
+                        | "apng"
+                        | "jpg"
+                        | "jpeg"
+                        | "gif"
+                        | "webp"
+                        | "svg"
+                        | "avif"
+                        | "bmp"
+                        | "ico"
+                        | "tif"
+                        | "tiff"
+                        | "jxl"
+                )
+            {
+                s.images += 1;
+            }
             if t.len() > 0
                 && ((md && ext == "md") || (!md && matches!(ext.as_str(), "html" | "htm")))
             {
@@ -487,6 +508,8 @@ impl Manager {
             exit = Some(j.child.wait().map_err(io_err)?);
         }
         let mut stats = Stats::default();
+        let mut visited = 0;
+        let mut remote_images = false;
         let scanned = scan(&j.dir.join("site"), j.mode == "md", &mut stats);
         let state = if let Some(status) = exit {
             let finished = self.job.take().unwrap();
@@ -497,12 +520,14 @@ impl Manager {
             } else {
                 let check =
                     audit::verify(&finished.dir, &finished.mode, &stats.paths).map_err(io_err)?;
+                visited = check.visited;
+                remote_images = check.remote_images;
                 stats.pages = check.pages;
                 let mut summary = check.summary();
                 summary["files"] = stats.files.into();
                 summary["bytes"] = stats.bytes.into();
-                write_new(&finished.dir.join("audit.json"), &summary.to_string())
-                    .map_err(io_err)?;
+                // A failed diagnostics write must not prevent using the saved files.
+                let _ = write_new(&finished.dir.join("audit.json"), &summary.to_string());
                 check.state()
             };
             write_new(&finished.dir.join("result.txt"), state).map_err(io_err)?;
@@ -515,6 +540,9 @@ impl Manager {
             stats.pages.to_string(),
             stats.files.to_string(),
             stats.bytes.to_string(),
+            stats.images.to_string(),
+            visited.to_string(),
+            remote_images.to_string(),
         ])
     }
     fn list(&self) -> Reply {
@@ -599,7 +627,9 @@ impl Manager {
             ("poll", []) => self.poll(false),
             ("stop", []) => self.poll(true),
             ("list", []) => self.list(),
-            ("folder" | "preview" | "zip" | "audit", [id]) if self.job.is_none() => {
+            ("folder" | "preview" | "zip" | "audit", [id])
+                if self.job.is_none() && (action != "audit" || cfg!(debug_assertions)) =>
+            {
                 let dir = self.checked(id)?;
                 if action == "folder" {
                     return show(&dir, launch);
@@ -607,21 +637,23 @@ impl Manager {
                 let (_, mode, _) = info(&dir).ok_or("args")?;
                 let mut stats = Stats::default();
                 scan(&dir.join("site"), mode == "md", &mut stats).map_err(io_err)?;
+                // ZIP packages the current snapshot, including partial and legacy saves.
+                // Only the job state and safe file tree matter, never the report or HTML.
+                if action != "audit" && !matches!(result(&dir).as_str(), "done" | "partial") {
+                    return Err("incomplete".into());
+                }
+                if action == "zip" {
+                    if stats.bytes == 0 {
+                        return Err("empty".into());
+                    }
+                    return zip(&dir, stats.files);
+                }
                 let check = audit::verify(&dir, &mode, &stats.paths).map_err(io_err)?;
                 if action == "audit" {
                     return Ok(vec![check.state().into(), check.summary().to_string()]);
                 }
-                if !matches!(result(&dir).as_str(), "done" | "partial") {
-                    return Err("incomplete".into());
-                }
                 if check.pages == 0 {
                     return Err("empty".into());
-                }
-                if action == "zip" {
-                    if check.state() != "done" {
-                        return Err("incomplete".into());
-                    }
-                    return zip(&dir, stats.files);
                 }
                 if mode == "md" {
                     return Err("args".into());

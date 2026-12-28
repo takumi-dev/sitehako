@@ -17,7 +17,7 @@ A desktop front end for site owners, developers and archivists. Paste a starting
 1. If your build does not include the engine, install [SiteOne Crawler](https://github.com/janreges/siteone-crawler/releases) for your OS and architecture. The CLI options target version 2.5.1. Use a trusted binary on PATH or set SITEHAKO_ENGINE to its absolute path.
 2. Build with the commands below. Start with a public HTTP(S) site you control. Under Options, choose **This page only** for a quick check, then expand the depth.
 3. Select the parent directory and start saving. A new sh-… folder contains the site/ export and separate local logs. The default parent is Downloads/SiteHako. Choose the same parent to view past jobs after a restart.
-4. Check the preview and report.json. ZIP exports only the contents of site/. Upload that content to a static host after testing. An existing site.zip is never intentionally replaced.
+4. Choose **Export ZIP** from the completion screen or saved sites to package the contents of site/. Upload that content to a static host after testing. An existing site.zip is never intentionally replaced.
 
 ## Build and run
 
@@ -60,11 +60,11 @@ The default request budget is 1,000 URLs including assets, two workers and three
 
 Only archive content you are entitled to copy. The starting URL cannot contain credentials, query strings or fragments. Discovered URLs, reports and logs can contain sensitive data. Inspect exports before sharing. Processing happens on your computer. Opening an exported page may still execute scripts or contact remote hosts.
 
-**Saved** requires a successful exit, at least one usable page and no issues detected by the export checks. **Review needed** indicates empty files, unresolved references, request errors or skipped checks. Choose **Check files** to inspect the current copy. ZIP export rechecks the copy and stops if issues remain. Stopped and failed jobs keep their output on disk. A new job always uses a separate folder.
+**Saved** and **Partially saved** both support immediate ZIP export, including older saves with broken links, missing reports or request errors. The archive contains the files in `site/`. Logs and reports stay outside it. SiteOne directory shortcuts do not count as content pages. macOS tests archive integrity and Windows compares entry counts, sizes and SHA-256 checksums with the source files.
 
-SiteOne directory shortcuts do not count as content pages. The checker verifies their destinations separately and flags missing or empty pages. Before publishing the ZIP, macOS tests archive integrity and Windows compares the entry count, sizes and SHA-256 checksums with the source files.
+**Missing images?** Eight pages and 95 distinct images already exceed a 100-URL budget before stylesheets or scripts. Start with 1,000 URLs for image-heavy sites. Page depth limits pages. Assets still count against the URL budget. When the report shows the limit was reached, you can retry with a higher limit in a new folder. The image count covers nonempty files with recognized image extensions.
 
-The checker reads UTF-8 HTML or Markdown up to 4 MiB per page and SiteOne 2.5.1 JSON reports up to 32 MiB. It compares common HTML links and asset references against the exported files without network access. It does not evaluate CSS URLs, srcset, Markdown links, remote navigation, scripts or dynamically generated routes. Initial diagnostics are saved alongside the site in `audit.json`. Reports and logs stay out of the ZIP. Test key pages offline and keep an independent backup before migration.
+For images hosted on a CDN, enable **Fetch assets from other domains** only if authorized. This option also includes other assets such as scripts. JavaScript-generated images may be unavailable offline. Test key pages offline and keep an independent backup before migration.
 
 Counts refer to files already written, not a predicted total. Limits, redirects, robots rules, browser-only rendering and unlinked resources can leave gaps. Login, forms, databases and server code are not reproduced. Interrupted jobs keep partial files. Review engine.log when a job fails.
 

@@ -42,9 +42,10 @@ fn main() {
     if path.ends_with("/broken") {
         fs::write(
             "site/index.html",
-            "<h1>Docs</h1><img src='lost.png'><a href='missing.html'>link</a>",
+            "<h1>Docs</h1><img src='saved.PNG'><img src='lost.png'><img src='https://cdn.example.org/image.png'><a href='missing.html'>link</a>",
         )
         .unwrap();
+        fs::write("site/saved.PNG", [0, 255, 128]).unwrap();
         fs::write("site/zero.css", "").unwrap();
         fs::write(
             "report.json",

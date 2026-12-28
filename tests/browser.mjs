@@ -22,9 +22,15 @@ try {
     await page.getByText('サイト移管', { exact: true }).click()
     await button('詳細設定').click()
     await page.locator('.options select').selectOption('0')
+    await page.getByRole('spinbutton').fill('100')
+    await button('1,000件に変更').click()
+    await page.getByLabel('外部ドメインの素材も取得する').check()
     await button('コマンドを作成').click()
     const cmd = await page.getByLabel('Command').inputValue()
     assert.match(cmd, /--single-page/)
+    assert.match(cmd, /--max-visited-urls=1000/)
+    assert.match(cmd, /--allowed-domain-for-external-files=\*/)
+    assert.doesNotMatch(cmd, /--disable-images/)
     assert.match(cmd, /--offline-export-preserve-url-structure/)
     assert.match(cmd, /--offline-export-remove-unwanted-code=0/)
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
@@ -43,24 +49,20 @@ try {
   )
   await page.addInitScript(() => {
     window.actions = []
+    window.starts = []
     window.__TAURI__ = {
       core: {
-        invoke: async (_, { action }) => {
+        invoke: async (_, { action, args }) => {
+          if (action === 'start') window.starts.push(args)
           window.actions.push(action)
           return {
             config: ['Downloads/SiteHako', 'true'],
-            start: ['test'],
-            poll: ['partial', '1', '2', '24'],
-            audit: [
-              'partial',
-              JSON.stringify({
-                missing: 1,
-                empty: 0,
-                unchecked: 0,
-                http: 1,
-                examples: ['index.html'],
-              }),
-            ],
+            start: ['test' + window.starts.length],
+            poll: ['partial', '3', '96', '8094', '70', '100', 'true'],
+            zip: [],
+            list: ['test2', 'test1'].flatMap((id) => [
+              id, 'example.org', 'offline', '10', 'partial', '3', '96', '8094', String(id === 'test2'),
+            ]),
             preview: [],
           }[action]
         },
@@ -70,17 +72,38 @@ try {
   await page.goto('https://example.invalid/')
   await page.getByLabel('URL', { exact: true }).fill('https://example.org/')
   const btn = (name) => page.getByRole('button', { name, exact: true })
+  await btn('詳細設定').click()
+  await page.getByRole('spinbutton').fill('100')
+  await page.locator('.options select').selectOption('1')
   await btn('保存を開始').click()
-  await page.getByRole('heading', { name: '要確認' }).waitFor()
-  await btn('内容を検査').click()
-  await page.getByText(/参照先の問題 1/).waitFor()
+  await page.getByRole('heading', { name: '一部を保存しました' }).waitFor()
+  assert.equal(await btn('内容を検査').count(), 0)
+  await page.getByText('画像 70', { exact: true }).waitFor()
+  await page.getByText(/CDN/).waitFor()
+  assert(await btn('ZIPを作成').isEnabled())
+  const retry = btn('上限を1,000件に増やして再保存')
+  await retry.click()
+  await page.getByRole('heading', { name: '一部を保存しました' }).waitFor()
+  await retry.waitFor({ state: 'detached' })
+  assert.deepEqual(await page.evaluate(() => window.starts), [
+    ['https://example.org/', 'offline', '100', '1', '0', '1', '1'],
+    ['https://example.org/', 'offline', '1000', '1', '0', '1', '1'],
+  ])
   await btn('プレビュー').click()
   await btn('キャンセル').click()
   assert(!(await page.evaluate(() => window.actions)).includes('preview'))
   await btn('プレビュー').click()
   await btn('信頼して開く').click()
   await page.waitForFunction(() => window.actions.includes('preview'))
-  console.log('Review and preview confirmation passed')
+  await btn('ZIPを作成').click()
+  await btn('ZIP作成済み').waitFor()
+  assert(await btn('ZIP作成済み').isDisabled())
+  assert(await btn('ZIPを作成').isEnabled())
+  assert.equal(await btn('内容を検査').count(), 0)
+  const actions = await page.evaluate(() => window.actions)
+  assert.deepEqual(actions.slice(-2), ['zip', 'list'])
+  assert(!actions.includes('audit'))
+  console.log('Image settings, retry, preview consent and direct partial ZIP passed')
 } finally {
   await browser.close()
 }

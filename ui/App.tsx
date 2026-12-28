@@ -25,18 +25,12 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [list, setList] = useState<string[][]>([])
   const [preview, setPreview] = useState('')
-  const [audit, setAudit] = useState<{
-    id: string
-    state: string
-    empty: number
-    http: number
-    missing: number
-    unchecked: number
-    examples: string[]
-  }>()
   const [job, setJob] = useState('')
   const [stats, setStats] = useState(['idle', '0', '0', '0'])
-  const [status, pages, files, size] = stats
+  const [status, pages, files, size, imageCount = '0', visited = '0', remoteImages] = stats
+  const atLimit = Number(visited) >= Number(limit)
+  const nextLimit = Math.min(10000, Math.max(1000, Number(limit) * 2))
+  const showRemoteHint = images && !assets && remoteImages === 'true'
   const working = status === 'running'
   const bottom = useRef<HTMLDivElement>(null)
   const titles = {
@@ -80,8 +74,8 @@ function App() {
     empty: t('閲覧できるファイルがありません。', 'No files available to preview.'),
     launch: t('保存エンジンを起動できませんでした。', 'The engine could not start.'),
     incomplete: t(
-      '保存内容に問題があります。「内容を検査」で詳細を確認してください。',
-      'Check the exported files before creating a ZIP.',
+      '保存が完了したデータから操作してください。',
+      'Choose a finished save.',
     ),
     busy: t('他の保存が進行中です。', 'Another job is active.'),
     io: t(
@@ -91,7 +85,7 @@ function App() {
   }
   const states: Record<string, string> = {
     running: t('保存しています', 'Saving site'),
-    partial: t('要確認', 'Review needed'),
+    partial: t('一部を保存しました', 'Partially saved'),
     done: t('保存完了', 'Saved'),
     empty: t('ページを取得できませんでした', 'No pages saved'),
     cancelled: t('保存を停止しました', 'Stopped'),
@@ -120,7 +114,6 @@ function App() {
   function navigate(v: Screen) {
     if (working || busy) return
     setPreview('')
-    setAudit(undefined)
     setView(v)
     setError('')
     if (v === 'library') void run(load)
@@ -157,9 +150,9 @@ function App() {
   useEffect(() => {
     if (advanced) bottom.current?.scrollIntoView({ block: 'nearest' })
   }, [advanced])
-  const start = () =>
+  const start = (budget = limit) =>
     run(async () => {
-      if (!/^\d{1,5}$/.test(limit) || Number(limit) < 1 || Number(limit) > 10000) {
+      if (!/^\d{1,5}$/.test(budget) || Number(budget) < 1 || Number(budget) > 10000) {
         setAdvanced(true)
         throw 'args'
       }
@@ -167,7 +160,7 @@ function App() {
       if (demo) {
         const options = [
           '--url=' + address,
-          '--max-visited-urls=' + Number(limit),
+          '--max-visited-urls=' + Number(budget),
           '--workers=2',
           '--max-reqs-per-sec=3',
         ]
@@ -192,14 +185,14 @@ function App() {
         'start',
         address,
         mode,
-        limit,
+        budget,
         depth,
         assets ? '1' : '0',
         clean ? '1' : '0',
         images ? '1' : '0',
       )
       setPreview('')
-      setAudit(undefined)
+      setLimit(budget)
       setJob(id)
       setStats(['running', '0', '0', '0'])
       setView('job')
@@ -208,11 +201,6 @@ function App() {
   function output(id: string, kind: string, hasZip = false) {
     const take = (act: string) =>
       run(async () => {
-        if (act === 'audit') {
-          const [state, details] = await call(act, id)
-          setAudit({ ...JSON.parse(details), state, id })
-          return
-        }
         setPreview('')
         await call(act, id)
         if (act === 'zip') {
@@ -222,30 +210,6 @@ function App() {
       })
     return (
       <>
-        {audit?.id === id && (
-          <div className="review" role="status">
-            <strong>
-              {audit.state === 'done'
-                ? t('検査した範囲で問題は見つかりませんでした', 'No issues found in the checks run')
-                : t('保存内容を確認してください', 'Review the export')}
-            </strong>
-            <p>
-              {t('空のファイル', 'Empty files')} {audit.empty} · {t('参照先の問題', 'Link issues')}{' '}
-              {audit.missing} · {t('取得エラー', 'Request errors')} {audit.http} ·{' '}
-              {t('未確認', 'Unchecked')} {audit.unchecked}
-            </p>
-            {audit.examples.length > 0 && (
-              <details>
-                <summary>{t('該当ファイルの例', 'Affected files')}</summary>
-                <ul>
-                  {audit.examples.map((v, i) => (
-                    <li key={i}>{v}</li>
-                  ))}
-                </ul>
-              </details>
-            )}
-          </div>
-        )}
         {preview === id && (
           <div role="alert" className="review">
             <p>
@@ -265,9 +229,6 @@ function App() {
           </div>
         )}
         <div className="actions">
-          <button disabled={busy} onClick={() => take('audit')}>
-            {t('内容を検査', 'Check files')}
-          </button>
           {kind !== 'md' && (
             <button disabled={busy} onClick={() => setPreview(id)}>
               <Icon name="offline" size={18} />
@@ -304,7 +265,6 @@ function App() {
           onClick={() =>
             run(async () => {
               setPreview('')
-              setAudit(undefined)
               setConfig(await call('pick'))
               if (view === 'library') await load()
             })
@@ -458,6 +418,25 @@ function App() {
                     />
                     {t('外部ドメインの素材も取得する', 'Fetch assets from other domains')}
                   </label>
+                  {images && Number(limit) > 0 && Number(limit) < 1000 && (
+                    <div className="limit-tip">
+                      <p>
+                        {t(
+                          '画像やCSSも1件ずつ数えます。上限に達すると、残りの画像は保存されません。',
+                          'Each image and stylesheet counts toward the limit. Remaining images will be skipped once it is reached.',
+                        )}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLimit('1000')
+                          setRecipe('')
+                        }}
+                      >
+                        {t('1,000件に変更', 'Set limit to 1,000')}
+                      </button>
+                    </div>
+                  )}
                   {mode !== 'md' && (
                     <label>
                       <input
@@ -582,6 +561,9 @@ function App() {
               <span>
                 {files} {t('ファイル', 'files')}
               </span>
+              {images && mode !== 'md' && (
+                <span>{t('画像', 'Images')} {imageCount}</span>
+              )}
               <span>{bytes(size)}</span>
             </div>
             {notice}
@@ -594,18 +576,37 @@ function App() {
               <>
                 {status === 'done' || status === 'partial' ? (
                   <>
-                    <p>
-                      {status === 'partial'
-                        ? t(
-                            '空のファイルや取得エラー、未確認の項目があります。「内容を検査」で確認してください。問題が残る間はZIPを作成できません。',
-                            'Some content is missing or unverified. Check the files before creating a ZIP.',
-                          )
-                        : t(
-                            '元サイトを変更する前に、主要ページと画像をオフラインで確認してください。',
-                            'Check key pages and images offline before changing the original site.',
-                          )}
-                    </p>
+                    {atLimit ? (
+                      <p>
+                        {t(
+                          `画像などを含めて上限の${Number(limit).toLocaleString('en-US')}件に達しました。`,
+                          `Reached the limit of ${Number(limit).toLocaleString('en-US')} URLs including assets.`,
+                        )}
+                      </p>
+                    ) : status === 'partial' && !showRemoteHint ? (
+                      <p>{t('取得できたファイルをZIPにできます。', 'You can export the saved files as a ZIP.')}</p>
+                    ) : null}
+                    {showRemoteHint && (
+                      <p>
+                        {t(
+                          'ネット上の画像を参照するページがあります。CDNなどの画像も保存するには、詳細設定で「外部ドメインの素材も取得する」をオンにしてください。',
+                          'Some pages still reference online images. For CDN images, enable “Fetch assets from other domains” in Options.',
+                        )}
+                      </p>
+                    )}
                     {output(job, mode)}
+                    {atLimit && nextLimit > Number(limit) && (
+                      <button
+                        className="retry"
+                        disabled={busy}
+                        onClick={() => start(String(nextLimit))}
+                      >
+                        {t(
+                          `上限を${nextLimit.toLocaleString('en-US')}件に増やして再保存`,
+                          `Save again with a limit of ${nextLimit.toLocaleString('en-US')}`,
+                        )}
+                      </button>
+                    )}
                   </>
                 ) : (
                   <>
