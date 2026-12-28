@@ -21,7 +21,7 @@ A desktop front end for site owners, developers and archivists. Paste a starting
 
 ## Build and run
 
-Use Node.js 24 or 26, npm, a current stable Rust toolchain and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. On Windows use the MSVC toolchain, WebView2 and the OS tar utility. On macOS use Xcode and its command-line tools.
+Use Node.js 24 or 26, npm, a current stable Rust toolchain and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. On Windows use the MSVC toolchain, WebView2 and Windows PowerShell with .NET. Tests also use PowerShell 7. On macOS use Xcode and its command-line tools.
 
 ~~~sh
 npm ci
@@ -52,7 +52,7 @@ cargo build --locked --manifest-path src-tauri/Cargo.toml --release --features t
 ./scripts/windows-package.ps1
 ~~~
 
-The first script verifies the upstream SiteOne archive against its release SHA-256. The second extracts the portable ZIP into a fresh directory and checks webview startup, native IPC and engine discovery. A successful run produces an unsigned development preview at `build/SiteHako-windows-x64.zip`. Extract the whole directory before launching the app.
+The first script verifies the upstream SiteOne archive against its release SHA-256. The second extracts the portable ZIP into a fresh directory and checks webview startup, native IPC and engine discovery. A successful run produces an unsigned development preview at `build/SiteHako-windows-x64.zip`. Extract the whole directory before launching the app. Use PowerShell 7 Expand-Archive for site ZIPs with non-ASCII paths. Some Windows tar.exe versions cannot decode them.
 
 ## Options and limits
 

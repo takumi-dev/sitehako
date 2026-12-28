@@ -17,8 +17,13 @@ async function extract(folder) {
   const [command, args] =
     process.platform === 'win32'
       ? [
-          join(process.env.SystemRoot, 'System32', 'tar.exe'),
-          ['-xf', 'site.zip', '-C', 'extracted'],
+          'pwsh.exe',
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath site.zip -DestinationPath extracted",
+          ],
         ]
       : ['unzip', ['-q', 'site.zip', '-d', 'extracted']]
   const result = spawnSync(command, args, { cwd: folder, encoding: 'utf8' })
@@ -142,7 +147,7 @@ test(
 
 test(
   'offline process fixture covers success, cancellation, failures and ZIP',
-  { timeout: 45000 },
+  { timeout: 90000 },
   async (t) => {
     const engine = resolve(
       'native/target/test-fixture' + (process.platform === 'win32' ? '.exe' : ''),
@@ -191,6 +196,17 @@ test(
       const folder = join(root, id)
       const entries = await extract(folder)
       const ext = mode === 'md' ? 'md' : 'html'
+      if (process.platform === 'win32') {
+        // Check the central directory independently of the Windows extractor.
+        const archive = await readFile(join(folder, 'site.zip'))
+        const name = Buffer.from('記事/1.' + ext)
+        const offset = archive.lastIndexOf(name)
+        assert(offset >= 46, 'Japanese filename must be encoded as UTF-8 with a portable separator')
+        const header = offset - 46
+        assert.equal(archive.readUInt32LE(header), 0x02014b50)
+        assert.equal(archive.readUInt16LE(header + 28), name.length)
+        assert(archive.readUInt16LE(header + 8) & 0x0800, 'ZIP UTF-8 flag must be set')
+      }
       assert(entries.includes('index.' + ext))
       assert.doesNotMatch(entries.join('\n'), /engine\.log|report\.json|config\.txt|info\.txt/)
       assert.equal(await readFile(join(folder, 'extracted', '記事', '1.' + ext), 'utf8'), 'fixture')

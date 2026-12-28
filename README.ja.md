@@ -31,7 +31,7 @@
 
 ## 開発環境で動かす
 
-Node.js 24または26、npm、安定版Rustと[各OSのTauri開発環境](https://v2.tauri.app/start/prerequisites/)を用意してください。WindowsではMSVC、WebView2と標準のtarを使います。Mac版のビルドにはXcodeのコマンドラインツールが必要です。
+Node.js 24または26、npm、安定版Rustと[各OSのTauri開発環境](https://v2.tauri.app/start/prerequisites/)を用意してください。WindowsではMSVC、WebView2、Windows PowerShellと.NETを使います。検証にはPowerShell 7も必要です。Mac版のビルドにはXcodeのコマンドラインツールが必要です。
 
 ~~~sh
 npm ci
@@ -70,7 +70,7 @@ cargo build --locked --manifest-path src-tauri/Cargo.toml --release --features t
 ./scripts/windows-package.ps1
 ~~~
 
-SiteOneの公式リリースにあるSHA-256とダウンロード内容を照合し、テスト用サイトを保存します。作成したZIPを別フォルダに展開して画面からRustへの接続とエンジンの検出を確認します。成功すると署名なしの開発用ファイル `build/SiteHako-windows-x64.zip` が生成されます。フォルダごと展開して使います。
+SiteOneの公式リリースにあるSHA-256とダウンロード内容を照合し、テスト用サイトを保存します。作成したZIPを別フォルダに展開して画面からRustへの接続とエンジンの検出を確認します。成功すると署名なしの開発用ファイル `build/SiteHako-windows-x64.zip` が生成されます。フォルダごと展開して使います。Windowsのtar.exeでは日本語のファイル名を読み取れない場合があります。サイトのZIPはPowerShell 7のExpand-Archiveで展開してください。
 
 ## 対応範囲
 
