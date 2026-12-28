@@ -6,12 +6,26 @@ import { createInterface } from 'node:readline'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { mkdtemp, rm, readFile, stat, readdir } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, readFile, stat, readdir } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const exe = resolve(
   'native/target/debug/sitehako-core' + (process.platform === 'win32' ? '.exe' : ''),
 )
+async function extract(folder) {
+  await mkdir(join(folder, 'extracted'))
+  const [command, args] =
+    process.platform === 'win32'
+      ? [
+          join(process.env.SystemRoot, 'System32', 'tar.exe'),
+          ['-xf', 'site.zip', '-C', 'extracted'],
+        ]
+      : ['unzip', ['-q', 'site.zip', '-d', 'extracted']]
+  const result = spawnSync(command, args, { cwd: folder, encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr)
+  return readdir(join(folder, 'extracted'), { recursive: true })
+}
+
 async function setup(t, engine) {
   const root = await mkdtemp(join(tmpdir(), 'sitehako test 日本語 '))
   const child = spawn(exe, [], {
@@ -54,7 +68,7 @@ test('invalid requests cannot start a job or select a file', async (t) => {
 
 test(
   'SiteOne CLI round trip, separate history, ZIP, interruption',
-  { timeout: 90000 },
+  { timeout: 300000 },
   async (t) => {
     const { ask, root } = await setup(t)
     const config = await ask('config')
@@ -88,14 +102,17 @@ test(
       const [ok, id] = await ask('start', base + '/', mode, '100', '10', '0', '1', '1')
       assert.equal(ok, 'ok', id)
       let row
-      for (let i = 0; i < 200; i++) {
-        await delay(110)
+      // Hosted runners may stall on the first native launch. Use a real
+      // deadline, independent of how often the output directory is scanned.
+      const deadline = performance.now() + 90000
+      do {
+        await delay(200)
         row = await ask('poll')
         if (row[1] !== 'running') break
-      }
+      } while (performance.now() < deadline)
       const folder = join(root, id)
       const log = await readFile(join(folder, 'engine.log'), 'utf8')
-      assert.equal(row[1], 'done', log.slice(0, 650).replaceAll(root, '[temp]'))
+      assert.equal(row[1], 'done', log.replaceAll(root, '[temp]').slice(-1600))
       const site = join(folder, 'site')
       const files = await readdir(site, { recursive: true })
       console.log(mode, files.slice(0, 15))
@@ -109,11 +126,9 @@ test(
       assert.deepEqual(await ask('zip', id), ['error', 'exists'])
       const zip = join(folder, 'site.zip')
       assert((await stat(zip)).size > 0)
-      const check = spawnSync('tar', ['-tf', zip], { encoding: 'utf8' })
-      if (process.platform !== 'linux') {
-        assert.equal(check.status, 0)
-        assert.doesNotMatch(check.stdout, /engine\.log|info\.txt|report\.json/)
-      }
+      const exported = await extract(folder)
+      assert.doesNotMatch(exported.join('\n'), /engine\.log|info\.txt|report\.json/)
+      assert(exported.some((name) => name.endsWith(mode === 'md' ? '.md' : '.html')))
     }
     const slow = ['start', base + '/slow/', 'offline', '10', '0', '0', '1', '0']
     assert.equal((await ask(...slow))[0], 'ok')
@@ -173,15 +188,12 @@ test(
       assert.deepEqual(row, ['ok', 'done', '2', '3', '17'])
       assert.deepEqual(await ask('zip', id), ['ok'])
       assert.deepEqual(await ask('zip', id), ['error', 'exists'])
-      const zip = join(root, id, 'site.zip')
-      const entries = spawnSync(
-        process.platform === 'linux' ? 'unzip' : 'tar',
-        [process.platform === 'linux' ? '-Z1' : '-tf', zip],
-        { encoding: 'utf8' },
-      )
-      assert.equal(entries.status, 0, entries.stderr)
-      assert.match(entries.stdout, /index\.(md|html)/)
-      assert.doesNotMatch(entries.stdout, /engine\.log|report\.json|config\.txt|info\.txt/)
+      const folder = join(root, id)
+      const entries = await extract(folder)
+      const ext = mode === 'md' ? 'md' : 'html'
+      assert(entries.includes('index.' + ext))
+      assert.doesNotMatch(entries.join('\n'), /engine\.log|report\.json|config\.txt|info\.txt/)
+      assert.equal(await readFile(join(folder, 'extracted', '記事', '1.' + ext), 'utf8'), 'fixture')
     }
     const list = await ask('list')
     assert.equal(list.length, 55)

@@ -103,12 +103,18 @@ fn zip(root: &Path) -> Reply {
     };
     #[cfg(windows)]
     let mut cmd = {
-        let mut c = program("tar.exe");
-        c.args(["-a", "-cf"])
-            .arg(&temp)
-            .arg("-C")
-            .arg(root.join("site"))
-            .arg(".");
+        // Keep paths out of PowerShell source and preserve Unicode on Windows.
+        let mut c = program("powershell.exe");
+        c.env("SITEHAKO_ZIP_SOURCE", root.join("site"))
+            .env("SITEHAKO_ZIP_OUTPUT", &temp)
+            .args(["-NoProfile", "-NonInteractive", "-Command", concat!(
+                "$ErrorActionPreference='Stop'; ",
+                "[AppContext]::SetSwitch('Switch.System.IO.Compression.ZipFile.UseBackslash', $false); ",
+                "Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem; ",
+                "[IO.Compression.ZipFile]::CreateFromDirectory(",
+                "$env:SITEHAKO_ZIP_SOURCE, $env:SITEHAKO_ZIP_OUTPUT, ",
+                "[IO.Compression.CompressionLevel]::Optimal, $false, [Text.Encoding]::UTF8)"
+            )]);
         c
     };
     #[cfg(not(any(windows, target_os = "macos")))]
