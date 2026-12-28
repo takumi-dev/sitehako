@@ -845,6 +845,14 @@ mod export_tests {
         fs::write(images.join("one.jpg"), "user data").unwrap();
         assert!(!check.restore_images(&site));
         assert_eq!(fs::read(images.join("one.jpg")).unwrap(), b"user data");
+        // An asset may disappear or become empty after the directory scan.
+        fs::remove_file(images.join("one.jpg")).unwrap();
+        fs::remove_file(images.join("two.d41d8cd98f.PNG")).unwrap();
+        fs::remove_file(images.join("one.d41d8cd98f.jpg")).unwrap();
+        fs::write(images.join("two.PNG"), []).unwrap();
+        assert!(!check.restore_images(&site));
+        assert!(!images.join("one.jpg").exists());
+        assert!(!images.join("two.d41d8cd98f.PNG").exists());
     }
 
     #[test]
