@@ -25,4 +25,6 @@ REQUIRE_ENGINE=1 node --test tests/engine.test.mjs
 bash scripts/mac.sh
 bash scripts/mac.sh --tauri
 node scripts/smoke.mjs build/tauri-mac/SiteHako.app/Contents/MacOS/SiteHako --bundled
+swiftc -swift-version 5 -module-cache-path "$PWD/native/target/modules" tests/options-mac.swift -o native/target/test-options-mac
+native/target/test-options-mac "$PWD/build/mac/SiteHako.app/Contents/Resources/standalone.html"
 echo 'SiteHako.app ready'

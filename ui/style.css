@@ -349,9 +349,28 @@ article p,
 .options select,
 .options input[type='number'] {
   display: block;
-  margin-top: 5px;
-  padding: 8px 10px;
   width: 100%;
+  height: 42px;
+  margin: 5px 0 0;
+  padding: 0 10px;
+}
+.depth-field {
+  display: grid;
+  align-items: center;
+  margin-top: 5px;
+}
+.depth-field select {
+  grid-area: 1 / 1;
+  -webkit-appearance: none;
+  appearance: none;
+  margin: 0;
+  padding-right: 36px;
+}
+.depth-field svg {
+  grid-area: 1 / 1;
+  justify-self: end;
+  margin-right: 10px;
+  pointer-events: none;
 }
 .options p {
   grid-column: 1/-1;

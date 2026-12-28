@@ -437,16 +437,19 @@ function App() {
                   </label>
                   <label>
                     {t('リンクの深さ', 'Link depth')}
-                    <select value={depth} onChange={(e) => setDepth(e.target.value)}>
-                      <option value="10">{t('制限なし', 'Any depth')}</option>
-                      <option value="0">{t('このページだけ', 'This page only')}</option>
-                      {[1, 2, 3, 4, 5].map((n) => (
-                        <option value={n} key={n}>
-                          {n}
-                          {t('階層', ' levels')}
-                        </option>
-                      ))}
-                    </select>
+                    <span className="depth-field">
+                      <select value={depth} onChange={(e) => setDepth(e.target.value)}>
+                        <option value="10">{t('制限なし', 'Any depth')}</option>
+                        <option value="0">{t('このページだけ', 'This page only')}</option>
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <option value={n} key={n}>
+                            {n}
+                            {t('階層', ' levels')}
+                          </option>
+                        ))}
+                      </select>
+                      <Icon name="down" size={18} />
+                    </span>
                   </label>
                   <label>
                     <input

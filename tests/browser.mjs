@@ -1,6 +1,18 @@
 import { chromium } from 'playwright-core'
 import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
+async function checkFieldSizes(page) {
+  const [limit, depth] = await Promise.all([
+    page.getByRole('spinbutton').boundingBox(),
+    page.locator('.options select').boundingBox(),
+  ])
+  assert(limit && depth)
+  assert.equal(depth.height, limit.height)
+  assert(depth.height >= 40)
+  assert(Math.abs(limit.width - depth.width) <= 1)
+  if (depth.x > limit.x + 1) assert.equal(depth.y, limit.y)
+}
+
 const html = await readFile('dist/standalone.html', 'utf8')
 const browser = await chromium.launch({ channel: 'chrome', chromiumSandbox: true, timeout: 20000 })
 try {
@@ -21,6 +33,7 @@ try {
     await page.getByLabel('URL', { exact: true }).fill('https://example.org/')
     await page.getByText('サイト移管', { exact: true }).click()
     await button('詳細設定').click()
+    await checkFieldSizes(page)
     await page.locator('.options select').selectOption('0')
     await page.getByRole('spinbutton').fill('100')
     await page.getByText(/素材はページ数に含まれません/).waitFor()
@@ -41,6 +54,7 @@ try {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await page.getByLabel('Language').selectOption('en')
     await button('Get command').waitFor()
+    await checkFieldSizes(page)
     assert.deepEqual(errors, [])
     await page.close()
     console.log('Command generation and layout OK:', width)
