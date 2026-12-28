@@ -1,5 +1,5 @@
 name: Desktop checks
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
@@ -18,11 +18,31 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - run: npm run demo
+      - run: npm run build
+      - name: Obtain and verify SiteOne for Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/windows-engine.ps1
       - run: cargo fmt --manifest-path native/Cargo.toml --check
       - run: cargo clippy --manifest-path native/Cargo.toml --locked --all-targets -- -D warnings
       - run: npm test
-      - run: cargo build --manifest-path src-tauri/Cargo.toml --release
+        env:
+          REQUIRE_ENGINE: ${{ runner.os == 'Windows' && '1' || '' }}
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+      - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol
+      - name: Test extracted Windows package with WebView2
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/windows-package.ps1
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows' && github.event_name == 'push' && github.event.repository.private
+        with:
+          name: SiteHako-windows-x64
+          path: build/SiteHako-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify signed SiteOne and test all export modes
         if: runner.os == 'macOS' && runner.arch == 'ARM64'
         run: |
@@ -31,5 +51,6 @@ jobs:
             https://github.com/janreges/siteone-crawler/releases/download/v2.5.1/siteone-crawler-v2.5.1-macos-arm64.tar.gz \
             --output "$HOME/Library/Caches/Homebrew/siteone-crawler--2.5.1.tar.gz"
           bash scripts/verify-mac.sh
+          SITEHAKO_ENGINE="$PWD/build/mac/SiteHako.app/Contents/MacOS/siteone-crawler" node scripts/smoke.mjs src-tauri/target/release/sitehako
       - if: runner.os == 'macOS' && runner.arch != 'ARM64'
         run: npm run mac

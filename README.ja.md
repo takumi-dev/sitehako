@@ -4,7 +4,7 @@
 
 自分で管理するサイトの保存や、許可を得たサイトの移管を担当する方向けのアプリです。URLを入力し、保存モードと保存先を選ぶと、SiteOne Crawlerがリンクをたどってページや画像を取得します。保存後は一覧からHTMLを開いたり、移管用のZIPを作成したりできます。
 
-**現在は開発プレビューです。** 実際の保存にはSiteOne Crawlerが必要です。エンジン同梱のMac版は、そのまま起動できます。Mac向けにSwiftとWebKitを使った起動方法も用意しています。Windows版とTauri版は動作確認中です。
+**現在は開発プレビューです。** 実際の保存にはSiteOne Crawlerが必要です。エンジン同梱のMac版は、そのまま起動できます。Mac向けにSwiftとWebKitを使った起動方法も用意しています。Appleシリコン搭載MacではTauri版のリリースビルドも確認済みです。Windows版は検証中です。
 
 | 目的 | 保存モード | 保存結果 |
 | --- | --- | --- |
@@ -55,6 +55,22 @@ bash scripts/verify-mac.sh
 ~~~
 
 キャッシュを利用する場合は、展開前にSHA-256を照合します。実行ファイルの署名を確認し、ローカルでテスト用サイトの保存に成功すると、エンジンを同梱したアプリが生成されます。署名確認に失敗した場合は処理を中止します。
+
+### Windows x64でのビルドと検証
+
+Windows上でPowerShell 7を使い、プロジェクトのルートで以下を実行します。WebView2でアプリが起動できるデスクトップ環境が必要です。
+
+~~~powershell
+npm ci
+npm run build
+./scripts/windows-engine.ps1
+$env:REQUIRE_ENGINE = '1'
+npm test
+cargo build --locked --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol
+./scripts/windows-package.ps1
+~~~
+
+SiteOneの公式リリースにあるSHA-256とダウンロード内容を照合し、テスト用サイトを保存します。作成したZIPを別フォルダに展開して画面からRustへの接続とエンジンの検出を確認します。成功すると署名なしの開発用ファイル `build/SiteHako-windows-x64.zip` が生成されます。フォルダごと展開して使います。
 
 ## 対応範囲
 

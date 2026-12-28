@@ -4,7 +4,7 @@
 
 A desktop front end for site owners, developers and archivists. Paste a starting URL, choose a format and save to a new folder. SiteOne Crawler follows links and exports the content. SiteHako manages the job, keeps the report separate and creates a ZIP of the exported files.
 
-**Development preview.** The native macOS shell and the Tauri desktop target share the same React UI and Rust job manager. The Windows build and the Tauri target still need verification. A working SiteOne Crawler installation is required for live saves.
+**Development preview.** The native macOS shell and the Tauri desktop target share the same React UI and Rust job manager. The Tauri release target builds on Apple silicon. Windows validation is in progress. A working SiteOne Crawler installation is required for live saves.
 
 | Task | Mode | Result |
 | --- | --- | --- |
@@ -37,6 +37,22 @@ npm run desktop
 ### Verify the macOS preview
 
 On Apple silicon, after installing dependencies, run `bash scripts/verify-mac.sh` with SiteOne on PATH or its 2.5.1 Homebrew archive in the cache. The script checks the cached archive digest before extraction, verifies the executable signature, runs all three export modes against a local fixture and builds the app with the tested engine. A failed verification stops the build.
+
+### Windows x64 verification
+
+Run the following in PowerShell 7 on a Windows desktop with WebView2 and the build prerequisites listed above. Stop if any command fails.
+
+~~~powershell
+npm ci
+npm run build
+./scripts/windows-engine.ps1
+$env:REQUIRE_ENGINE = '1'
+npm test
+cargo build --locked --manifest-path src-tauri/Cargo.toml --release --features tauri/custom-protocol
+./scripts/windows-package.ps1
+~~~
+
+The first script verifies the upstream SiteOne archive against its release SHA-256. The second extracts the portable ZIP into a fresh directory and checks webview startup, native IPC and engine discovery. A successful run produces an unsigned development preview at `build/SiteHako-windows-x64.zip`. Extract the whole directory before launching the app.
 
 ## Options and limits
 
