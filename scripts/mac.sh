@@ -49,8 +49,8 @@ cat > "$app/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>dev.local.sitehako.preview</string>
 <key>CFBundleExecutable</key><string>SiteHako</string>
 <key>CFBundleName</key><string>SiteHako</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>0.1.1</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>SiteHako</string>
 <key>NSHighResolutionCapable</key><true/>

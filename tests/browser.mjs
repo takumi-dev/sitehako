@@ -160,7 +160,16 @@ try {
   assert.equal(await btn('ZIPを作成').count(), 0)
   const reveal = btn('ZIPの保存場所を開く')
   assert.equal(await reveal.count(), 1)
-  await page.locator('.job .zip-result').getByRole('button', { name: 'ZIPの保存場所を開く' }).click()
+  const notice = page.locator('.job .zip-result')
+  for (const width of [390, 768, 1160]) {
+    await page.setViewportSize({ width, height: 820 })
+    const [box, button] = await Promise.all([notice.boundingBox(), reveal.boundingBox()])
+    assert(box && button)
+    const left = button.x - box.x
+    const right = box.x + box.width - button.x - button.width
+    assert(left >= 0 && right >= 0 && Math.abs(left - right) <= 1, `ZIP button at ${width}px: ${left} / ${right}`)
+  }
+  await notice.getByRole('button', { name: 'ZIPの保存場所を開く' }).click()
   await page.waitForFunction(() => window.shown?.join() === 'reveal-zip,test2')
   await btn('保存したファイルを表示').click()
   await page.waitForFunction(() => window.shown?.join() === 'folder,test2')

@@ -6,16 +6,16 @@
 
 **[Windows版をMicrosoft Storeから入手](https://apps.microsoft.com/detail/9N0W0J99BQ7H?hl=ja-JP&gl=JP)** · [プライバシーポリシー](PRIVACY.md) · [1.0.2.0の追加ライセンス表記](packaging/windows/store/notices-1.0.2.0.txt)
 
-Store版では、Windows標準のフォルダー選択画面を使い、作成したZIPの中身を元ファイルと照合します。画面ごとの拡大率にも対応しています。以下のGitHub配布用ZIPは以前のバージョンです。
+Store版では、Windows標準のフォルダー選択画面を使い、作成したZIPの中身を元ファイルと照合します。画面ごとの拡大率にも対応しています。Store版の更新はMicrosoft Storeから届きます。GitHubから入手したZIP版は手動での更新が必要です。
 
-**[GitHubから v0.1.0 をダウンロード](https://github.com/takumi-dev/sitehako/releases/tag/v0.1.0)** · [コマンド作成デモをダウンロード](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-demo.html)
+**[Mac版の最新リリース](https://github.com/takumi-dev/sitehako/releases/latest)** · [コマンド作成デモをダウンロード](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-demo.html)
 
 どちらのZIPにも保存エンジンのSiteOne Crawler 2.5.1が入っています。ZIPをフォルダごと展開してから起動してください。
 
 | お使いの環境 | ダウンロード | 起動方法 |
 | --- | --- | --- |
-| Windows x64 | [Windows版ZIP](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-windows-x64.zip) | SiteHako.exe を開きます。WebView2とVisual C++ v14ランタイム（x64）が必要です。アプリは未署名です。 |
-| Appleシリコン搭載Mac | [Mac版ZIP](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-macOS-arm64.zip) | SiteHako.app を開きます。アドホック署名済みで、Appleの公証は受けていません。 |
+| Windows x64 | [Windows版ZIP v0.1.0](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-windows-x64.zip) | SiteHako.exe を開きます。WebView2とVisual C++ v14ランタイム（x64）が必要です。アプリは未署名です。 |
+| Appleシリコン搭載Mac | [Mac版ZIP](https://github.com/takumi-dev/sitehako/releases/latest) | SiteHako.app を開きます。アドホック署名済みで、Appleの公証は受けていません。 |
 
 OSの保護機能により起動できない場合があります。保護機能は有効にしたまま、必要に応じて下記のビルド手順を利用してください。配布ファイルの照合にはリリースに含まれる SHA256SUMS を使えます。HTMLデモでは設定を試して保存コマンドを作成できます。サイトの取得は行いません。
 
@@ -82,10 +82,10 @@ npm run desktop
 
 ### Appleシリコン搭載Macでの動作確認
 
-GitHub配布版を確認するには、Mac版ZIPと[SHA256SUMS](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SHA256SUMS)を同じフォルダーに保存し、展開前にそのフォルダーで次のコマンドを実行します。照合に失敗した場合は開かないでください。この確認で分かるのは配布時のファイルと一致するかどうかです。発行元の本人確認やAppleの公証は含まれません。
+GitHub配布版を確認するには、Mac版ZIPと[SHA256SUMS](https://github.com/takumi-dev/sitehako/releases/latest)を同じフォルダーに保存し、展開前にそのフォルダーで次のコマンドを実行します。照合に失敗した場合は開かないでください。この確認で分かるのは配布時のファイルと一致するかどうかです。発行元の本人確認やAppleの公証は含まれません。
 
 ~~~sh
-grep '  SiteHako-0\.1\.0-macOS-arm64\.zip$' SHA256SUMS | shasum -a 256 -c -
+grep -E '  SiteHako-[0-9]+\.[0-9]+\.[0-9]+-macOS-arm64\.zip$' SHA256SUMS | shasum -a 256 -c -
 ~~~
 
 HomebrewでSiteOne Crawlerを導入済みの場合や、バージョン2.5.1のダウンロードがキャッシュに残っている場合は、依存関係のインストール後に次のコマンドで確認できます。
@@ -111,6 +111,22 @@ node scripts/build-release.mjs --tauri
 ~~~
 
 SiteOneの公式リリースにあるSHA-256とダウンロード内容を照合し、テスト用サイトを保存します。作成したZIPを別フォルダに展開して画面からRustへの接続とエンジンの検出を確認します。成功すると署名なしのポータブル版 `build/SiteHako-windows-x64.zip` が生成されます。フォルダごと展開して使います。Windowsのtar.exeでは日本語のファイル名を読み取れない場合があります。サイトのZIPはPowerShell 7のExpand-Archiveで展開してください。
+
+### MacからWindowsの更新版を作る
+
+メンテナーはPython 3.9以上とログイン済みの最新のGitHub CLIを用意します。GitHubに送信済みで未コミットの変更がない `main` から、前回Partner Centerに提出したMSIXを指定します。仮のMSIXやポータブル版ZIPは使えません。
+
+~~~sh
+python3 scripts/store-update.py path/to/previous.msix
+~~~
+
+1. 前回の公開用の製品情報3項目と、第3区分を1増やした版番号をGitHub Actionsに渡します。前回のMSIXは送信しません。
+2. Windows環境でビルドし、ライセンス一覧を再生成します。起動とZIP出力を検証し、更新用MSIXを7日間保存します。公開リポジトリの成果物はログインした閲覧者もダウンロードできます。
+3. 成功後にダウンロードし、コミット、ハッシュ、製品情報を照合します。`build/store/<版番号>/SiteHako-store-x64.msix` を確認し、Partner Centerの既存製品の更新として提出します。ストアへの自動提出はありません。
+
+ネット接続なしでの事前確認は `--check`、版番号の指定は `--version 1.1.0.0`、中断した処理の再開は `--resume 実行ID` を付けます。再開時は前回と同じMSIXと版番号の指定を使います。
+
+`--mac-archive` を追加すると、同じ実行でAppleシリコン向けのアドホック署名版ZIPも作成します。Mac版は実行ページの成果物から別途取得します。どちらの版も自動公開しません。
 
 ### Microsoft Store向けの準備
 

@@ -703,7 +703,8 @@ article p {
   background: #edf9f1;
 }
 .zip-result button {
-  margin-top: 12px;
+  margin: 12px auto 0;
+  max-width: 100%;
   padding: 0 16px;
   gap: 8px;
   border-color: #80b09a;

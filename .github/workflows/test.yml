@@ -1,10 +1,30 @@
 name: Desktop checks
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      mac_archive:
+        description: Package the verified Apple silicon build
+        type: boolean
+        default: false
+      store_version:
+        description: Store version (blank runs checks only)
+        type: string
+      store_identity:
+        description: Public package identity
+        type: string
+      store_publisher:
+        description: Public Store publisher (CN)
+        type: string
+      store_display_name:
+        description: Public publisher display name
+        type: string
 permissions:
   contents: read
 jobs:
   store-kit:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.store_version == ''
     runs-on: windows-latest
     timeout-minutes: 12
     steps:
@@ -26,6 +46,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
+      - run: python tests/store-update.py
       - run: npm run test:browser
       - name: Check the legacy v0.1.0 ZIP script under Windows PowerShell 5.1
         shell: powershell
@@ -101,6 +122,30 @@ jobs:
           path: build/SiteHako-check-x64.msix
           if-no-files-found: error
           retention-days: 7
+      - name: Prepare Store update from the tested Windows executable
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.store_version != ''
+        id: store
+        shell: pwsh
+        env:
+          STORE_VERSION: ${{ inputs.store_version }}
+          STORE_IDENTITY: ${{ inputs.store_identity }}
+          STORE_PUBLISHER: ${{ inputs.store_publisher }}
+          STORE_PUBLISHER_DISPLAY_NAME: ${{ inputs.store_display_name }}
+        run: |
+          ./scripts/windows-msix.ps1 -Store
+          $hash = (Get-FileHash build/SiteHako-store-x64.msix -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  SiteHako-store-x64.msix" | Set-Content build/SHA256SUMS -Encoding ascii
+          $env:GITHUB_SHA | Set-Content build/commit.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        if: steps.store.outcome == 'success'
+        with:
+          name: SiteHako-Store-x64
+          path: |
+            build/SiteHako-store-x64.msix
+            build/SHA256SUMS
+            build/commit.txt
+          if-no-files-found: error
+          retention-days: 7
       - name: Check Rust core and API line coverage
         if: runner.os == 'macOS'
         run: |
@@ -116,3 +161,15 @@ jobs:
           bash scripts/verify-mac.sh
       - if: runner.os == 'macOS' && runner.arch != 'ARM64'
         run: npm run mac
+
+      - name: Package the verified ad hoc Mac app
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.mac_archive
+        id: mac
+        run: bash scripts/mac-archive.sh
+      - uses: actions/upload-artifact@v4
+        if: steps.mac.outcome == 'success'
+        with:
+          name: SiteHako-macOS-arm64
+          path: build/mac-release/
+          if-no-files-found: error
+          retention-days: 7

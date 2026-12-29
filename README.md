@@ -6,16 +6,16 @@ A desktop front end for site owners, developers and archivists. Paste a starting
 
 **[Get SiteHako for Windows on Microsoft Store](https://apps.microsoft.com/detail/9N0W0J99BQ7H)** · [Privacy](PRIVACY.md) · [Additional notices for 1.0.2.0](packaging/windows/store/notices-1.0.2.0.txt)
 
-The Store build uses a native Windows folder picker, checks each ZIP entry against the original file and supports per-monitor DPI scaling. The portable downloads below are the earlier v0.1.0 release.
+The Store build uses a native Windows folder picker, checks each ZIP entry against the original file and supports per-monitor DPI scaling. Store installations receive updates through Microsoft Store. Portable ZIP installations must be updated manually.
 
-**[GitHub downloads for v0.1.0](https://github.com/takumi-dev/sitehako/releases/tag/v0.1.0)** · [Download the command demo](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-demo.html)
+**[Latest Mac release](https://github.com/takumi-dev/sitehako/releases/latest)** · [Download the command demo](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-demo.html)
 
 Both desktop ZIPs include SiteOne Crawler 2.5.1. Extract the entire ZIP before opening the app.
 
 | Platform | File | Start here |
 | --- | --- | --- |
-| Windows x64 | [Windows ZIP](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-windows-x64.zip) | Open SiteHako.exe. Requires WebView2 and the Visual C++ v14 x64 runtime. The app is unsigned. |
-| macOS on Apple silicon | [macOS ZIP](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-macOS-arm64.zip) | Open SiteHako.app. This build is ad hoc signed and has not been notarized by Apple. |
+| Windows x64 | [Windows ZIP v0.1.0](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-windows-x64.zip) | Open SiteHako.exe. Requires WebView2 and the Visual C++ v14 x64 runtime. The app is unsigned. |
+| macOS on Apple silicon | [macOS ZIP](https://github.com/takumi-dev/sitehako/releases/latest) | Open SiteHako.app. This build is ad hoc signed and has not been notarized by Apple. |
 
 Your OS may block these builds. Keep system protections enabled. If necessary, use the build instructions below. The release includes SHA256SUMS for checking downloads. The HTML demo generates a command locally and does not download a website.
 
@@ -54,10 +54,10 @@ npm run desktop
 
 ### Verify the macOS preview
 
-To check the GitHub download on your Mac, put the macOS ZIP and [SHA256SUMS](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SHA256SUMS) in the same directory. From that directory, run the following before extracting the app. Stop if the check fails. This checks the file against the release digest. It does not verify the publisher or provide Apple notarization.
+To check the GitHub download on your Mac, put the macOS ZIP and [SHA256SUMS](https://github.com/takumi-dev/sitehako/releases/latest) in the same directory. From that directory, run the following before extracting the app. Stop if the check fails. This checks the file against the release digest. It does not verify the publisher or provide Apple notarization.
 
 ~~~sh
-grep '  SiteHako-0\.1\.0-macOS-arm64\.zip$' SHA256SUMS | shasum -a 256 -c -
+grep -E '  SiteHako-[0-9]+\.[0-9]+\.[0-9]+-macOS-arm64\.zip$' SHA256SUMS | shasum -a 256 -c -
 ~~~
 
 On Apple silicon, after installing dependencies, run `bash scripts/verify-mac.sh` with SiteOne on PATH or its 2.5.1 Homebrew archive in the cache. The script checks the cached archive digest before extraction, verifies the executable signature, runs all three export modes against a local fixture and builds the app with the tested engine. A failed verification stops the build.
@@ -94,7 +94,21 @@ Progress shows elapsed time and processed requests out of those currently known 
 
 Counts refer to files already written, not a predicted total. Limits, redirects, robots rules, browser-only rendering and unlinked resources can leave gaps. Login, forms, databases and server code are not reproduced. Interrupted jobs keep partial files. Check discovery.log or engine.log when a job fails.
 
-## Microsoft Store preparation
+## Prepare a Windows update from macOS or Windows
+
+With Python 3.9+ and a current GitHub CLI signed in as a maintainer, run this from a clean, pushed `main` checkout. Use the MSIX last submitted to Partner Center, not the portable ZIP or the preview package.
+
+~~~sh
+python3 scripts/store-update.py path/to/previous.msix
+~~~
+
+The command increments the third version component and sends the three public manifest identity fields and version to GitHub Actions. Windows CI rebuilds the binaries and notices, tests the package and retains the unsigned MSIX as a workflow artifact for seven days. **Artifacts in a public repository are downloadable by signed-in readers.** The tool verifies the download against the job commit, digest and package identity. Review `build/store/<version>/SiteHako-store-x64.msix` before submitting it to the existing product in Partner Center. No Store credentials are needed by CI. No automatic submission occurs.
+
+Use `--check` for offline validation, `--version 1.1.0.0` to specify a higher version or `--resume RUN_ID` to collect the same build after an interruption. Supply the same previous package and any version override when resuming.
+
+Add `--mac-archive` to also create an ad hoc Apple silicon ZIP in the same workflow. Download the Mac artifact separately from the run page. Neither package is published automatically.
+
+### Local Microsoft Store preparation
 
 [Privacy policy](PRIVACY.md) · [Store listing and certification notes](packaging/windows/store/listing.md) · [Checklist in Japanese](packaging/windows/store/README.ja.md)
 
