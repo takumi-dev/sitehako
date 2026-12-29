@@ -4,7 +4,11 @@
 
 自分で管理するサイトの保存や、許可を得たサイトの移管を担当する方向けのアプリです。URLを入力し、保存モードと保存先を選ぶと、SiteOne Crawlerがリンクをたどってページや画像を取得します。保存後は一覧からHTMLを開いたり、移管用のZIPを作成したりできます。
 
-**[SiteHako v0.1.0 をダウンロード](https://github.com/takumi-dev/sitehako/releases/tag/v0.1.0)** · [コマンド作成デモをダウンロード](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-demo.html)
+**[Windows版をMicrosoft Storeから入手](https://apps.microsoft.com/detail/9N0W0J99BQ7H?hl=ja-JP&gl=JP)** · [プライバシーポリシー](PRIVACY.md) · [1.0.2.0の追加ライセンス表記](packaging/windows/store/notices-1.0.2.0.txt)
+
+Store版では、Windows標準のフォルダー選択画面を使い、作成したZIPの中身を元ファイルと照合します。画面ごとの拡大率にも対応しています。以下のGitHub配布用ZIPは以前のバージョンです。
+
+**[GitHubから v0.1.0 をダウンロード](https://github.com/takumi-dev/sitehako/releases/tag/v0.1.0)** · [コマンド作成デモをダウンロード](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-demo.html)
 
 どちらのZIPにも保存エンジンのSiteOne Crawler 2.5.1が入っています。ZIPをフォルダごと展開してから起動してください。
 
@@ -57,11 +61,11 @@ YouTube（プライバシー強化モードを含む）とVimeoの埋め込み�
 
 「保存完了」「一部を保存しました」のどちらでも、リンク切れや取得エラーの有無にかかわらず、保存できたファイルを直接ZIPにできます。以前の保存分も対象です。ログやレポートはZIPに含みません。ページ数にはSiteOneが作成する転送用HTMLを含めません。停止や失敗の場合も取得済みのファイルはフォルダに残ります。
 
-ZIP作成時はMacで圧縮データの整合性を確認し、Windowsで元ファイルと展開データの件数・サイズ・SHA-256を照合します。移管前に主要なページや画像をオフラインで開き、元データを別途保管してください。
+ZIP作成時はMacで圧縮データの整合性を確認し、Windowsの現行版ではファイル一覧・サイズ・展開後の内容を元ファイルと照合します。旧ポータブル版（v0.1.0）ではPowerShellとSHA-256を使用します。移管前に主要なページや画像をオフラインで開き、元データを別途保管してください。
 
 ## 開発環境で動かす
 
-Node.js 24または26、npm、安定版Rustと[各OSのTauri開発環境](https://v2.tauri.app/start/prerequisites/)を用意してください。WindowsではMSVC、WebView2、Windows PowerShellと.NETを使います。検証にはPowerShell 7も必要です。Mac版のビルドにはXcodeのコマンドラインツールが必要です。
+Node.js 24または26、npm、安定版Rustと[各OSのTauri開発環境](https://v2.tauri.app/start/prerequisites/)を用意してください。WindowsではMSVCとWebView2を使います。パッケージ作成と検証にはPowerShell 7も必要です。Mac版のビルドにはXcodeのコマンドラインツールが必要です。
 
 ~~~sh
 npm ci
@@ -77,6 +81,12 @@ npm run desktop
 | npm test | Rustのテストとテスト用プロセスで検証。エンジンがあればローカルの2ページで3モードの保存も確認します |
 
 ### Appleシリコン搭載Macでの動作確認
+
+GitHub配布版を確認するには、Mac版ZIPと[SHA256SUMS](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SHA256SUMS)を同じフォルダーに保存し、展開前にそのフォルダーで次のコマンドを実行します。照合に失敗した場合は開かないでください。この確認で分かるのは配布時のファイルと一致するかどうかです。発行元の本人確認やAppleの公証は含まれません。
+
+~~~sh
+grep '  SiteHako-0\.1\.0-macOS-arm64\.zip$' SHA256SUMS | shasum -a 256 -c -
+~~~
 
 HomebrewでSiteOne Crawlerを導入済みの場合や、バージョン2.5.1のダウンロードがキャッシュに残っている場合は、依存関係のインストール後に次のコマンドで確認できます。
 
@@ -106,9 +116,9 @@ SiteOneの公式リリースにあるSHA-256とダウンロード内容を照合
 
 [プライバシーポリシー](PRIVACY.md) · [提出前の手順](packaging/windows/store/README.ja.md) · [掲載文と審査メモ](packaging/windows/store/listing.md)
 
-公開済みのWindows版ZIPを再利用するには、Python 3.9以上で `python3 scripts/store-kit.py <Windows版ZIPのパス>` を実行します。v0.1.0のハッシュが一致した場合に限り `build/store/SiteHako-0.1.0-StoreKit.zip` を作成します。展開先のWindowsで `./prepare.ps1` を実行して仮のMSIXを確認します。GitHub ActionsのDesktop checksを手動実行すると、架空の識別子でキットの動作を検証します。提出やアップロードは行いません。
+旧版の再現テストに限り、Python 3.9以上で `python3 scripts/store-kit.py <Windows版ZIPのパス>` を実行します。v0.1.0のハッシュが一致した場合に限り `build/store/SiteHako-0.1.0-StoreKit.zip` を作成します。展開先のWindowsで `./prepare.ps1` を実行して仮のMSIXを確認します。GitHub ActionsのDesktop checksを手動実行すると、架空の識別子でキットの動作を検証します。提出やアップロードは行いません。
 
-Windowsのビルド後、Windows 10/11 SDKがある環境で `./scripts/windows-msix.ps1` を実行します。検証用の仮の識別子でMSIXを作成し、展開後のファイルとアプリの起動を確認します。インストール済み環境でのテストとストア認定は別途必要です。
+現行のStore版を作成するには、Windowsのビルド後、Windows 10/11 SDKがある環境で `./scripts/windows-msix.ps1` を実行します。検証用の仮の識別子でMSIXを作成し、展開後のファイルとアプリの起動を確認します。インストール済み環境でのテストとストア認定は別途必要です。
 
 提出用には[Partner Centerの製品ID](https://learn.microsoft.com/windows/apps/publish/view-app-identity-details)から `STORE_IDENTITY`、`STORE_PUBLISHER`、`STORE_PUBLISHER_DISPLAY_NAME` に対応する値をビルド環境で設定します。`STORE_VERSION` は先頭が1以上、末尾が0の4区分です。`./scripts/windows-msix.ps1 -Store` は提出候補をローカル生成するだけです。ストアへ送信しません。デスクトップアプリが保存先を操作し、同梱のクローラーを実行するために `runFullTrust` を宣言しています。
 

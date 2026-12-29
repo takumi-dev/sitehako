@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 mod audit;
 mod crawl;
+#[cfg(any(windows, test))]
+mod zip_native;
 use crawl::flags;
 use std::{
     collections::HashSet,
@@ -57,17 +59,29 @@ fn engine_candidates(
     }
     paths
 }
-fn pick(run: impl FnOnce(&mut Command) -> io::Result<std::process::Output>) -> Option<PathBuf> {
+#[cfg(windows)]
+fn pick() -> Option<PathBuf> {
+    // rfd が STA を初期化できるよう、ランタイムのワーカースレッドと分離する。
+    std::thread::Builder::new()
+        .spawn(|| rfd::FileDialog::new().pick_folder())
+        .ok()?
+        .join()
+        .ok()?
+}
+
+#[cfg(not(windows))]
+fn pick() -> Option<PathBuf> {
+    pick_command(Command::output)
+}
+
+#[cfg(not(windows))]
+fn pick_command(
+    run: impl FnOnce(&mut Command) -> io::Result<std::process::Output>,
+) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     let mut c = {
         let mut c = program("/usr/bin/osascript");
         c.args(["-e", "POSIX path of (choose folder)"]);
-        c
-    };
-    #[cfg(windows)]
-    let mut c = {
-        let mut c = program("powershell.exe");
-        c.args(["-NoProfile","-STA","-Command","[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; if($d.ShowDialog() -eq 'OK'){$d.SelectedPath}"]);
         c
     };
     #[cfg(not(any(windows, target_os = "macos")))]
@@ -82,11 +96,13 @@ fn pick(run: impl FnOnce(&mut Command) -> io::Result<std::process::Output>) -> O
             .ok()?
             .trim_end_matches(['\r', '\n']),
     );
-    (output.status.success()
-        && p.is_absolute()
-        && audit::metadata(&p).is_ok_and(|m| m.is_dir())
-        && !p.to_string_lossy().contains(char::is_control))
-    .then_some(p)
+    output.status.success().then_some(p)
+}
+
+fn valid_folder(p: &Path) -> bool {
+    p.is_absolute()
+        && audit::metadata(p).is_ok_and(|m| m.is_dir())
+        && p.to_str().is_some_and(|s| !s.contains(char::is_control))
 }
 fn show(path: &Path, launch: impl FnOnce(&mut Command) -> io::Result<()>) -> Reply {
     #[cfg(target_os = "macos")]
@@ -117,43 +133,31 @@ fn zip(root: &Path, files: u64) -> Reply {
         return Err("empty".into());
     }
     create_zip(root, |temp| {
-        #[cfg(target_os = "macos")]
-        let mut cmd = {
-            let mut c = program("/usr/bin/ditto");
-            c.args(["-c", "-k", "--norsrc"])
-                .arg(root.join("site"))
-                .arg(temp);
-            c
-        };
         #[cfg(windows)]
-        let mut cmd = {
-            // Keep paths out of PowerShell source and preserve Unicode on Windows.
-            let mut c = program("powershell.exe");
-            #[cfg(debug_assertions)]
-            if env::var_os("SITEHAKO_TEST_DIAGNOSTICS").is_some() {
-                c.stderr(Stdio::inherit());
-            }
-            c.env("SITEHAKO_ZIP_SOURCE", root.join("site"))
-                .env("SITEHAKO_ZIP_OUTPUT", temp)
-                .env("SITEHAKO_ZIP_COUNT", files.to_string())
-                .args([
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    include_str!("zip-windows.ps1"),
-                ]);
-            c
-        };
-        #[cfg(not(any(windows, target_os = "macos")))]
-        let mut cmd = {
-            let mut c = program("zip");
-            c.current_dir(root.join("site"))
-                .args(["-q", "-r"])
-                .arg(temp)
-                .arg(".");
-            c
-        };
-        cmd.status().is_ok_and(|status| status.success())
+        {
+            zip_native::create(&root.join("site"), temp, files).is_ok()
+        }
+        #[cfg(not(windows))]
+        {
+            #[cfg(target_os = "macos")]
+            let mut cmd = {
+                let mut c = program("/usr/bin/ditto");
+                c.args(["-c", "-k", "--norsrc"])
+                    .arg(root.join("site"))
+                    .arg(temp);
+                c
+            };
+            #[cfg(not(any(windows, target_os = "macos")))]
+            let mut cmd = {
+                let mut c = program("zip");
+                c.current_dir(root.join("site"))
+                    .args(["-q", "-r"])
+                    .arg(temp)
+                    .arg(".");
+                c
+            };
+            cmd.status().is_ok_and(|status| status.success())
+        }
     })
 }
 
@@ -616,7 +620,7 @@ impl Manager {
         Ok(rows)
     }
     pub fn request(&mut self, action: &str, args: &[String]) -> Reply {
-        self.dispatch(action, args, Command::output, |cmd| cmd.spawn().map(|_| ()))
+        self.dispatch(action, args, pick, |cmd| cmd.spawn().map(|_| ()))
     }
 
     // Only the two interactive OS operations need substitution in headless tests.
@@ -625,7 +629,7 @@ impl Manager {
         &mut self,
         action: &str,
         args: &[String],
-        dialog: impl FnOnce(&mut Command) -> io::Result<std::process::Output>,
+        dialog: impl FnOnce() -> Option<PathBuf>,
         launch: impl FnOnce(&mut Command) -> io::Result<()>,
     ) -> Reply {
         match (action, args) {
@@ -634,7 +638,7 @@ impl Manager {
                 engine().is_some().to_string(),
             ]),
             ("pick", []) if self.job.is_none() => {
-                if let Some(p) = pick(dialog) {
+                if let Some(p) = dialog().filter(|p| valid_folder(p)) {
                     self.root = p
                 }
                 self.request("config", &[])
@@ -815,9 +819,9 @@ mod export_tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
     static SEQUENCE: AtomicU32 = AtomicU32::new(0);
-    struct Temp(PathBuf);
+    pub(super) struct Temp(pub(super) PathBuf);
     impl Temp {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let n = SEQUENCE.fetch_add(1, Ordering::Relaxed);
             let dir = env::temp_dir().join(format!("sitehako-{}-{n}", std::process::id()));
             fs::create_dir(&dir).unwrap();
@@ -1062,60 +1066,62 @@ mod export_tests {
 
     #[test]
     fn picker_changes_root_only_for_successful_absolute_directories() {
-        #[cfg(unix)]
-        use std::os::unix::process::ExitStatusExt;
-        #[cfg(windows)]
-        use std::os::windows::process::ExitStatusExt;
         let tmp = Temp::new();
         let target = tmp.0.join("保存用 notes");
         fs::create_dir(&target).unwrap();
         let file = tmp.0.join("not-a-folder");
         fs::write(&file, "file").unwrap();
-        let valid = format!("{}\r\n", target.display()).into_bytes();
         let mut m = Manager {
             root: tmp.0.clone(),
             job: None,
         };
-        for (bytes, status) in [
-            (Vec::new(), 0),
-            (b"relative".to_vec(), 0),
-            (vec![0xff], 0),
-            (file.to_string_lossy().as_bytes().to_vec(), 0),
-            (valid.clone(), 1),
-            (valid.clone(), 0),
+        for choice in [
+            None,
+            Some("relative".into()),
+            Some(file),
+            Some(tmp.0.join("missing")),
+            Some(target.clone()),
+            None,
         ] {
-            let selected = status == 0 && bytes == valid;
+            let selected = choice.as_ref() == Some(&target);
+            let old = m.root.clone();
             let res = m
                 .dispatch(
                     "pick",
                     &[],
-                    |cmd| {
-                        #[cfg(target_os = "macos")]
-                        assert_eq!(cmd.get_program(), "/usr/bin/osascript");
-                        #[cfg(windows)]
-                        assert_eq!(cmd.get_program(), "powershell.exe");
-                        assert!(cmd.get_args().count() > 0);
-                        Ok(std::process::Output {
-                            status: std::process::ExitStatus::from_raw(status),
-                            stdout: bytes,
-                            stderr: vec![],
-                        })
-                    },
+                    || choice,
                     |_| panic!("picker must not open files"),
                 )
                 .unwrap();
             assert_eq!(res[0], m.root.to_string_lossy());
-            assert_eq!(&m.root, if selected { &target } else { &tmp.0 });
+            assert_eq!(&m.root, if selected { &target } else { &old });
         }
         assert_eq!(m.root, target);
-        m.dispatch(
-            "pick",
-            &[],
-            |_| Err(io::ErrorKind::NotFound.into()),
-            |_| unreachable!(),
-        )
-        .unwrap();
-        assert_eq!(m.root, target);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn picker_command_requires_success_and_utf8() {
+        use std::os::unix::process::ExitStatusExt;
+        for (bytes, status) in [
+            (vec![0xff], 0),
+            (b"/tmp".to_vec(), 1),
+            (b"/tmp\r\n".to_vec(), 0),
+        ] {
+            let selected = bytes.ends_with(b"\n");
+            let result = pick_command(|cmd| {
+                #[cfg(target_os = "macos")]
+                assert_eq!(cmd.get_program(), "/usr/bin/osascript");
+                assert!(cmd.get_args().count() > 0);
+                Ok(std::process::Output {
+                    status: std::process::ExitStatus::from_raw(status),
+                    stdout: bytes,
+                    stderr: vec![],
+                })
+            });
+            assert_eq!(result, selected.then(|| PathBuf::from("/tmp")));
+        }
+        assert!(pick_command(|_| Err(io::ErrorKind::NotFound.into())).is_none());
     }
 
     #[test]
@@ -1144,7 +1150,7 @@ mod export_tests {
             let result = m.dispatch(
                 "reveal-zip",
                 &ids,
-                |_| unreachable!(),
+                || unreachable!(),
                 |cmd| {
                     let args: Vec<_> = cmd.get_args().collect();
                     #[cfg(target_os = "macos")]
@@ -1169,7 +1175,7 @@ mod export_tests {
             m.dispatch(
                 action,
                 &ids,
-                |_| unreachable!(),
+                || unreachable!(),
                 |cmd| {
                     let args: Vec<_> = cmd.get_args().collect();
                     assert_eq!(args, [expected.as_os_str()]);
@@ -1184,7 +1190,7 @@ mod export_tests {
             m.dispatch(
                 "preview",
                 &ids,
-                |_| unreachable!(),
+                || unreachable!(),
                 |_| Err(io::ErrorKind::PermissionDenied.into())
             ),
             Err("io".into())
@@ -1194,7 +1200,7 @@ mod export_tests {
             m.dispatch(
                 "preview",
                 &ids,
-                |_| unreachable!(),
+                || unreachable!(),
                 |_| panic!("cancelled preview")
             ),
             Err("incomplete".into())
@@ -1203,7 +1209,7 @@ mod export_tests {
         fs::write(&site, "not a directory").unwrap();
         assert!(scan(&site, false, &mut Stats::default()).is_err());
         assert_eq!(
-            m.dispatch("folder", &ids, |_| unreachable!(), |_| unreachable!()),
+            m.dispatch("folder", &ids, || unreachable!(), |_| unreachable!()),
             Err("io".into())
         );
     }

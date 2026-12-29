@@ -50,7 +50,7 @@ Keyword suggestions — offline reader, website archive, static site, site migra
 
 ## Notes for certification
 
-SiteHako is an x64 desktop application. No account, payment, admin elevation or separate crawler installation is required. Use a PC with Microsoft Edge WebView2 Runtime and Windows PowerShell available. Select English from the language menu if needed.
+SiteHako is an x64 desktop application. No account, payment, admin elevation or separate crawler installation is required. Use a PC with Microsoft Edge WebView2 Runtime. Select English from the language menu if needed.
 
 1. Use a public HTTPS page you control or are authorized to save. Use a simple HTML page with an image and no login. Paste its URL without a query or fragment.
 2. Choose offline mode. In Options set the page limit to 1 and disable external assets for this check. Start saving. The detailed log lists the requests.
@@ -59,7 +59,7 @@ SiteHako is an x64 desktop application. No account, payment, admin elevation or 
 
 ### Restricted capability justification — runFullTrust
 
-SiteHako is a Win32 desktop application built with Tauri and WebView2. It launches the packaged SiteOne Crawler executable to retrieve user-selected websites, reads progress and writes exports to a user-selected directory. It uses Windows PowerShell for the folder chooser and ZIP creation and validation, and Explorer to show files. These operations run as the current user and do not require elevation. The crawler is included in the package. SiteHako does not install a system service or download a separate executable for the crawl.
+SiteHako is a Win32 desktop application built with Tauri and WebView2. It launches the packaged SiteOne Crawler executable to retrieve user-selected websites, reads progress and writes exports to a user-selected directory. It uses the native Windows folder picker, creates and verifies ZIP archives in the app and opens Explorer to show saved files. These operations run as the current user and do not require elevation. The crawler is included in the package. SiteHako does not install a system service or download a separate executable for the crawl.
 
 ### Screenshot captions in display order
 

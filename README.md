@@ -4,7 +4,11 @@
 
 A desktop front end for site owners, developers and archivists. Paste a starting URL, choose a format and save to a new folder. SiteOne Crawler follows links and exports the content. SiteHako manages the job, keeps the report separate and creates a ZIP of the exported files.
 
-**[Download SiteHako v0.1.0](https://github.com/takumi-dev/sitehako/releases/tag/v0.1.0)** · [Download the command demo](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-demo.html)
+**[Get SiteHako for Windows on Microsoft Store](https://apps.microsoft.com/detail/9N0W0J99BQ7H)** · [Privacy](PRIVACY.md) · [Additional notices for 1.0.2.0](packaging/windows/store/notices-1.0.2.0.txt)
+
+The Store build uses a native Windows folder picker, checks each ZIP entry against the original file and supports per-monitor DPI scaling. The portable downloads below are the earlier v0.1.0 release.
+
+**[GitHub downloads for v0.1.0](https://github.com/takumi-dev/sitehako/releases/tag/v0.1.0)** · [Download the command demo](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SiteHako-0.1.0-demo.html)
 
 Both desktop ZIPs include SiteOne Crawler 2.5.1. Extract the entire ZIP before opening the app.
 
@@ -35,7 +39,7 @@ Embedded YouTube (including privacy-enhanced mode) and Vimeo players stay online
 
 ## Build and run
 
-Use Node.js 24 or 26, npm, a current stable Rust toolchain and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. On Windows use the MSVC toolchain, WebView2, Windows PowerShell with .NET and PowerShell 7 for testing. On macOS use Xcode and its command-line tools.
+Use Node.js 24 or 26, npm, a current stable Rust toolchain and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/) for your platform. On Windows use the MSVC toolchain, WebView2, and PowerShell 7 for packaging and testing. On macOS use Xcode and its command-line tools.
 
 ~~~sh
 npm ci
@@ -49,6 +53,12 @@ npm run desktop
 - **Integration** — npm test runs Rust tests and a separate process fixture. With SiteOne available, it also hosts a two-page loopback fixture for all three modes. Set REQUIRE_ENGINE=1 to treat a missing engine as a failure.
 
 ### Verify the macOS preview
+
+To check the GitHub download on your Mac, put the macOS ZIP and [SHA256SUMS](https://github.com/takumi-dev/sitehako/releases/download/v0.1.0/SHA256SUMS) in the same directory. From that directory, run the following before extracting the app. Stop if the check fails. This checks the file against the release digest. It does not verify the publisher or provide Apple notarization.
+
+~~~sh
+grep '  SiteHako-0\.1\.0-macOS-arm64\.zip$' SHA256SUMS | shasum -a 256 -c -
+~~~
 
 On Apple silicon, after installing dependencies, run `bash scripts/verify-mac.sh` with SiteOne on PATH or its 2.5.1 Homebrew archive in the cache. The script checks the cached archive digest before extraction, verifies the executable signature, runs all three export modes against a local fixture and builds the app with the tested engine. A failed verification stops the build.
 
@@ -74,7 +84,7 @@ The page limit ranges from 1 to 10,000 and defaults to 1,000. Images, scripts, s
 
 Only archive content you are entitled to copy. The starting URL cannot contain credentials, query strings or fragments. Discovered URLs, reports and logs can contain sensitive data. Inspect exports before sharing. Processing happens on your computer. Opening an exported page may still execute scripts or contact remote hosts.
 
-**Saved** and **Partially saved** both support immediate ZIP export, including older saves with broken links, missing reports or request errors. The archive contains the files in `site/`. Logs and reports stay outside it. SiteOne directory shortcuts do not count as content pages. macOS tests archive integrity and Windows compares entry counts, sizes and SHA-256 checksums with the source files.
+**Saved** and **Partially saved** both support immediate ZIP export, including older saves with broken links, missing reports or request errors. The archive contains the files in `site/`. Logs and reports stay outside it. SiteOne directory shortcuts do not count as content pages. macOS checks archive integrity. On Windows, current builds compare the file list, sizes and decompressed bytes with the source. The older portable v0.1.0 build uses PowerShell and SHA-256.
 
 For multi-page saves SiteHako first discovers pages with assets disabled, then fetches the selected HTML pages and their resources. This usually requests each page twice. Redirects and errors can reduce the final page count. A limit of one or **This page only** skips discovery.
 
@@ -88,9 +98,9 @@ Counts refer to files already written, not a predicted total. Limits, redirects,
 
 [Privacy policy](PRIVACY.md) · [Store listing and certification notes](packaging/windows/store/listing.md) · [Checklist in Japanese](packaging/windows/store/README.ja.md)
 
-To reuse the published x64 binaries, run `python3 scripts/store-kit.py <path-to-Windows-ZIP>` with Python 3.9+. Only the pinned v0.1.0 ZIP is accepted. Extract `build/store/SiteHako-0.1.0-StoreKit.zip` on Windows and run `./prepare.ps1` for a preview, or `./prepare.ps1 -Store` with the three public manifest values. The kit requires the Windows SDK, WebView2 and the x64 Visual C++ v14 runtime for the unpacked checks. A manual Desktop checks workflow run tests the kit with synthetic identifiers. No upload or submission occurs.
+For historical v0.1.0 testing only, run `python3 scripts/store-kit.py <path-to-Windows-ZIP>` with Python 3.9+. Only the pinned v0.1.0 ZIP is accepted. Extract `build/store/SiteHako-0.1.0-StoreKit.zip` on Windows and run `./prepare.ps1` for a preview, or `./prepare.ps1 -Store` with the three public manifest values. The kit requires the Windows SDK, WebView2 and the x64 Visual C++ v14 runtime for the unpacked checks. A manual Desktop checks workflow run tests the kit with synthetic identifiers. No upload or submission occurs.
 
-On Windows with the Windows SDK, run `./scripts/windows-msix.ps1` after the Windows build. It uses a preview identity, packs and unpacks an unsigned MSIX with MakeAppx, compares the payload hashes and launches the unpacked executable. This does not install or submit the package. Installed-app testing and certification are separate steps.
+For the current Store build, install the Windows SDK and run `./scripts/windows-msix.ps1` after the Windows build. It uses a preview identity, packs and unpacks an unsigned MSIX with MakeAppx, compares the payload hashes and launches the unpacked executable. This does not install or submit the package. Installed-app testing and certification are separate steps.
 
 For a submission candidate, supply `STORE_IDENTITY`, `STORE_PUBLISHER` and `STORE_PUBLISHER_DISPLAY_NAME` from [Partner Center product identity](https://learn.microsoft.com/windows/apps/publish/view-app-identity-details) as build environment variables. Set `STORE_VERSION` to a four-part version with a nonzero major and a zero revision. Run `./scripts/windows-msix.ps1 -Store`. The desktop application declares `runFullTrust` to run the packaged crawler and write to a user-selected folder.
 

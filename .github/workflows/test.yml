@@ -27,7 +27,7 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm run test:browser
-      - name: Exercise ZIP checks directly under Windows PowerShell 5.1
+      - name: Check the legacy v0.1.0 ZIP script under Windows PowerShell 5.1
         shell: powershell
         run: |
           $folder = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid()))
@@ -75,6 +75,9 @@ jobs:
           SITEHAKO_STRESS: '1'
           SITEHAKO_TEST_DIAGNOSTICS: '1'
           REQUIRE_ENGINE: ${{ runner.os == 'Windows' && '1' || '' }}
+      - name: Round-trip a ZIP64 entry larger than 4 GiB
+        if: runner.os == 'Windows'
+        run: cargo test --release --locked --manifest-path native/Cargo.toml zip_native::tests::zip64_roundtrip -- --ignored --exact
       - run: node scripts/build-release.mjs --tauri
       - name: Test extracted Windows package with WebView2
         if: runner.os == 'Windows'

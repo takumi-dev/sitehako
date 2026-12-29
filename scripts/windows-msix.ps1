@@ -3,8 +3,10 @@
 param([switch]$Store, [switch]$FromRelease)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath (Join-Path $PSScriptRoot '..')
-$kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
-$makeappx = Get-ChildItem "$kits/10.*/x64/makeappx.exe" -File |
+$kitsRoot = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -Name KitsRoot10 -ErrorAction SilentlyContinue).KitsRoot10
+if (-not $kitsRoot) { $kitsRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10' }
+$kits = Join-Path $kitsRoot 'bin'
+$makeappx = Get-ChildItem "$kits/10.*/x64/makeappx.exe" -File -ErrorAction SilentlyContinue |
   Sort-Object { [version]$_.Directory.Parent.Name } -Descending |
   Select-Object -First 1 -ExpandProperty FullName
 if (-not $makeappx) { throw 'Windows 10/11 SDK MakeAppx.exe is required.' }
@@ -75,24 +77,32 @@ foreach ($entry in Get-ChildItem $source -File -Recurse) {
         throw "Unexpected content in MSIX: $relative"
     }
 }
+if (-not $FromRelease) {
+    node scripts/notices.mjs src-tauri/Cargo.toml x86_64-pc-windows-msvc (Join-Path $unpack 'notices') --verify
+    if ($LASTEXITCODE -ne 0) { throw 'MSIX notices do not match the current build' }
+}
 # Probe both executables without relying on Node or a developer-installed crawler.
 foreach ($name in 'siteone-crawler.exe','SiteHako.exe') {
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.FileName = Join-Path $unpack $name
     $start.WorkingDirectory = $unpack
     $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = ($name -eq 'siteone-crawler.exe')
     $start.CreateNoWindow = $true
     $start.EnvironmentVariables.Remove('SITEHAKO_ENGINE')
     $start.EnvironmentVariables['PATH'] = Join-Path $env:SystemRoot 'System32'
     $start.Arguments = if ($name -eq 'SiteHako.exe') { '--smoke-test' } else { '--version' }
-    $expected = if ($name -eq 'SiteHako.exe') { 42 } else { 0 }
+    # SiteOne 2.5.1 prints its version but exits with 2 when no crawl URL is supplied.
+    $expected = if ($name -eq 'SiteHako.exe') { 42 } else { 2 }
     $process = [Diagnostics.Process]::Start($start)
+    $output = if ($start.RedirectStandardOutput) { $process.StandardOutput.ReadToEndAsync() } else { $null }
     try {
         if (!$process.WaitForExit(60000)) {
             $process.Kill()
             throw "$name timed out"
         }
         if ($process.ExitCode -ne $expected) { throw "$name failed startup. Check WebView2 and the VC++ x64 runtime." }
+        if ($output -and $output.Result -notmatch 'Version:\s*\d') { throw "$name version output missing" }
     } finally { $process.Dispose() }
 }
 $target = Join-Path 'build' $filename

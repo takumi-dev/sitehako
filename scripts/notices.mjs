@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { readFile, readdir, mkdir, writeFile } from 'node:fs/promises'
 
-const [manifest, target, folder] = process.argv.slice(2)
+const [manifest, target, folder, mode] = process.argv.slice(2)
 if (!manifest || !target || !folder) throw Error('Expected manifest, target and output directory')
 const { packages } = JSON.parse(
   execFileSync(
@@ -55,8 +55,16 @@ for (const p of packages.filter((p) => p.source).sort((a, b) => a.id.localeCompa
     index.push(fallback, await readFile(join('notices', fallback), 'utf8'))
   for (const file of files) index.push(file, await readFile(join(root, file), 'utf8'))
 }
-await mkdir(folder, { recursive: true })
-await writeFile(resolve(folder, 'rust-licenses.txt'), index.join('\n'))
+const output = resolve(folder, 'rust-licenses.txt')
+const expected = index.join('\n')
+if (mode === '--verify') {
+  if ((await readFile(output, 'utf8')) !== expected)
+    throw Error('Rust notices are out of date for ' + target)
+} else {
+  if (mode !== undefined) throw Error('Unknown mode')
+  await mkdir(folder, { recursive: true })
+  await writeFile(output, expected)
+}
 console.log(
   packages.length,
   'Rust packages inspected. Review any missing license texts:',

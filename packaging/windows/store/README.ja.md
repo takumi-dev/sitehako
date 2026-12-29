@@ -1,4 +1,8 @@
-# SiteHako v0.1.0 の Microsoft Store 提出準備
+# SiteHako の Microsoft Store パッケージ
+
+現行版はリポジトリのWindowsビルド手順に従い、同じソースツリーで `./scripts/windows-msix.ps1` を実行します。提出候補を作成する場合は下記3項目と、前回の提出より大きい4区分の `STORE_VERSION`（末尾は0）を環境変数に設定し、`./scripts/windows-msix.ps1 -Store` を実行してください。実行ファイルだけの差し替えは避け、ライセンス一覧も再生成します。
+
+## 旧版の再現用キット（GitHub v0.1.0）
 
 Windows x64 用の作業キットです。キットのZIP自体や、GitHubのポータブル版ZIPは提出しません。Storeへの送信、証明書の登録、署名、インストールは実行しません。
 
@@ -14,7 +18,7 @@ Windows x64 用の作業キットです。キットのZIP自体や、GitHubの�
 | Package/Identity/Publisher | STORE_PUBLISHER（CN=を含む） |
 | Package/Properties/PublisherDisplayName | STORE_PUBLISHER_DISPLAY_NAME |
 
-## Windowsでの作成
+## 旧版の再現手順（提出には使用しません）
 
 Windows x64、Windows 10/11 SDK の MakeAppx、WebView2 Runtime、展開した実行ファイルのテスト用に Visual C++ v14 x64 ランタイムが必要です。PowerShell 7 推奨。Rust、Node.js、証明書はキットのビルドには不要です。
 
@@ -24,13 +28,13 @@ Windows x64、Windows 10/11 SDK の MakeAppx、WebView2 Runtime、展開した�
 ./prepare.ps1
 ~~~
 
-成功すると build/SiteHako-check-x64.msix ができます。これは提出できません。正式な名前を予約した後は次のコマンドで3項目を直接入力します。
+成功すると build/SiteHako-check-x64.msix ができます。これは提出できません。旧版の設定を再現する場合に限り次のコマンドで3項目を直接入力します。
 
 ~~~powershell
 ./prepare.ps1 -Store
 ~~~
 
-GitHub v0.1.0 のWindows版ZIPのSHA-256を照合し、同じアプリ、取得エンジン、ライセンスと通知を使用します。MSIXを作成して再展開し、各ファイルと両方の実行ファイルの起動を確認します。最後に表示される SHA-256 と一致する **build/SiteHako-store-x64.msix** だけが提出候補です。エラーで終わった場合は以前の出力を使わないでください。アプリ版は0.1.0、最初のStore用管理番号案は1.0.1.0です。再提出時は既存の提出履歴を確認し、必要なら第3区分を増やします。
+GitHub v0.1.0 のWindows版ZIPのSHA-256を照合し、同じアプリ、取得エンジン、ライセンスと通知を使用します。MSIXを作成して再展開し、各ファイルと両方の実行ファイルの起動を確認します。最後に表示される SHA-256 と一致する **build/SiteHako-store-x64.msix** が検証用の出力です。エラーで終わった場合は以前の出力を使わないでください。アプリ版は0.1.0、キットのStore用管理番号は1.0.1.0です。現行版の掲載文とは動作が異なります。
 
 ## 提出前に確認すること
 
