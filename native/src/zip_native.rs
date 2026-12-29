@@ -33,7 +33,17 @@ fn timestamp(modified: SystemTime) -> io::Result<DateTime> {
         return Ok(DateTime::default());
     }
     let offset = UtcOffset::local_offset_at(utc).map_err(io::Error::other)?;
-    Ok(DateTime::try_from(utc.to_offset(offset)).unwrap_or_default())
+    let local = utc.to_offset(offset);
+    // ZIP stores local calendar fields, with seconds rounded down to an even value.
+    Ok(DateTime::from_date_and_time(
+        local.year() as u16,
+        local.month() as u8,
+        local.day(),
+        local.hour(),
+        local.minute(),
+        local.second(),
+    )
+    .unwrap_or_default())
 }
 
 fn archive_name(relative: &Path) -> io::Result<String> {
@@ -303,12 +313,33 @@ mod tests {
             .unwrap()
             .by_name("z")
             .unwrap()
-            .data_start();
+            .data_start()
+            .expect("file data offset");
         bytes[start as usize] ^= 0xff;
         fs::write(&out, &bytes).unwrap();
         assert!(check().is_err());
         fs::write(&out, &bytes[..20]).unwrap();
         assert!(check().is_err());
+    }
+
+    #[test]
+    fn rejects_replaced_archive_with_the_same_file_count() {
+        let tmp = Temp::new();
+        let site = tmp.0.join("site");
+        let other = tmp.0.join("other");
+        let out = tmp.0.join("site.zip");
+        let replaced = tmp.0.join("other.zip");
+        fs::create_dir(&site).unwrap();
+        fs::create_dir(&other).unwrap();
+        fs::write(site.join("index.html"), "page").unwrap();
+        fs::write(other.join("other.html"), "page").unwrap();
+        let before = entries(&site).unwrap();
+        create(&site, &out, 1).unwrap();
+        create(&other, &replaced, 1).unwrap();
+        verify(&site, File::open(&out).unwrap(), &before).unwrap();
+        assert!(verify(&site, File::open(&replaced).unwrap(), &before).is_err());
+        assert_eq!(fs::read(site.join("index.html")).unwrap(), b"page");
+        assert!(!site.join("other.html").exists());
     }
 
     #[test]
